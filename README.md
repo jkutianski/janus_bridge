@@ -51,9 +51,10 @@ the actual release configuration for additional applicable terms.
 
 ## Release firmware
 
-Publishing a GitHub Release runs the release workflow for its tagged commit. It
-builds with ESP-IDF 5.5.2, the checked-in `sdkconfig` and `dependencies.lock`,
-and attaches:
+Publishing a GitHub Release automatically builds the tagged commit using
+ESP-IDF 5.5.2 and the checked-in `sdkconfig` and `dependencies.lock`. Once the
+build succeeds, the workflow attaches these files to the
+[release](https://github.com/jkutianski/janus_bridge/releases):
 
 - `janus-bridge-esp32s3-flash.zip`: USB flash files, flash arguments and license notices;
 - `janus-bridge-ota.bin`: application image for the web updater;
