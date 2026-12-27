@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Janus Bridge - Account recovery</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; background: #f2f5fa; color: #17243b; margin: 0; padding: 20px; }
+    main { max-width: 430px; margin: 32px auto; }
+    section { background: white; border: 1px solid #dce3ed; border-radius: 12px; padding: 20px; margin: 16px 0; }
+    h1, h2 { margin-top: 0; } h2 { font-size: 19px; }
+    label { display: block; margin: 12px 0; }
+    input { box-sizing: border-box; display: block; width: 100%; margin-top: 5px; padding: 10px; font: inherit; }
+    button { padding: 10px 16px; font: inherit; cursor: pointer; }
+    p { line-height: 1.4; } #message { min-height: 1.5em; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Janus Bridge</h1>
+  <section>
+    <h2>Create or recover account</h2>
+    <p>Press BOOT twice quickly, then enter the code shown on the OLED within two minutes.</p>
+    <form id="setup" method="post" action="/api/auth/setup">
+      <label>OLED code <input name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required></label>
+      <label>Username <input name="username" pattern="[A-Za-z0-9_.-]{1,32}" maxlength="32" autocomplete="username" required></label>
+      <label>New password <input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+      <label>Confirm password <input name="confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+      <button type="submit">Save account</button>
+    </form>
+    <p>Use a unique password of at least 12 characters and at most 128 UTF-8 bytes. Recovery replaces the existing web account without erasing devices or Matter fabrics.</p>
+    <p><a href="/auth">Back to sign in</a></p>
+  </section>
+  <p id="message" role="status" aria-live="polite"></p>
+</main>
+<script src="/auth.js"></script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+menu "Bridge OLED"
+    config BRIDGE_OLED_ENABLE
+        bool "Enable 128x64 I2C OLED display"
+        default y
+
+    choice BRIDGE_OLED_CONTROLLER
+        prompt "OLED controller"
+        depends on BRIDGE_OLED_ENABLE
+        default BRIDGE_OLED_CONTROLLER_SH1106
+
+        config BRIDGE_OLED_CONTROLLER_SH1106
+            bool "SH1106"
+
+        config BRIDGE_OLED_CONTROLLER_SSD1306
+            bool "SSD1306"
+    endchoice
+
+    config BRIDGE_OLED_ROTATE_180
+        bool "Rotate OLED display 180 degrees"
+        depends on BRIDGE_OLED_ENABLE
+        default n
+        help
+            Rotate the entire display, including status text and pairing codes,
+            by 180 degrees relative to the default orientation.
+
+    config BRIDGE_OLED_SDA
+        int "OLED SDA GPIO"
+        depends on BRIDGE_OLED_ENABLE
+        range 0 48
+        default 8
+
+    config BRIDGE_OLED_SCL
+        int "OLED SCL GPIO"
+        depends on BRIDGE_OLED_ENABLE
+        range 0 48
+        default 9
+endmenu
+
+menu "Bridge status LED"
+    choice BRIDGE_LED_TYPE
+        prompt "Addressable RGB LED type"
+        default BRIDGE_LED_TYPE_WS2812
+
+        config BRIDGE_LED_TYPE_WS2812
+            bool "WS2812"
+
+        config BRIDGE_LED_TYPE_SK6812
+            bool "SK6812 RGB"
+    endchoice
+
+    config BRIDGE_LED_GPIO
+        int "Status LED data GPIO"
+        range 0 48
+        default 48
+        help
+            Select an output-capable GPIO that is not used by flash, PSRAM,
+            the OLED, the BOOT button, or other board peripherals.
+
+    config BRIDGE_LED_COUNT
+        int "Number of connected status LEDs"
+        range 1 1024
+        default 1
+        help
+            All LEDs in the chain display the same status color and effect.
+            Longer chains take more time to update and require adequate power.
+
+    choice BRIDGE_LED_COLOR_ORDER
+        prompt "Status LED color order"
+        default BRIDGE_LED_COLOR_ORDER_GRB
+
+        config BRIDGE_LED_COLOR_ORDER_RGB
+            bool "RGB"
+
+        config BRIDGE_LED_COLOR_ORDER_GRB
+            bool "GRB"
+
+        config BRIDGE_LED_COLOR_ORDER_BRG
+            bool "BRG"
+    endchoice
+endmenu

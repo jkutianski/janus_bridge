@@ -1,0 +1,7 @@
+dependencies:
+  esp-idf-lib/sh1106:
+    version: "^1.0.0"
+  espressif/qrcode:
+    version: "^0.2.0"
+  espressif/esp_matter:
+    version: "*"

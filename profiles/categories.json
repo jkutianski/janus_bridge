@@ -1,0 +1,309 @@
+[
+    {
+        "firstClassCategory": "Large Home Appliances",
+        "categoryCode": "kt",
+        "categoryName": "Air conditioner"
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "cwysj",
+        "categoryName": "Pet Water Feeder"
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "qn",
+        "categoryName": "Heater"
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "sd",
+        "categoryName": "Robot Vaccum"
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "fs",
+        "categoryName": "Fan"
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "cl",
+        "categoryName": "Curtain",
+        "janusProfiles": [
+            "cover_dp1",
+            "cover_123_open",
+            "cover_123_close"
+        ]
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "kj",
+        "categoryName": "Air Purifer"
+    },
+    {
+        "firstClassCategory": "Small Home Appliances",
+        "categoryCode": "cs",
+        "categoryName": "Dehumidifier"
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "kg",
+        "categoryName": "Switch",
+        "janusProfiles": [
+            "light_dp1"
+        ]
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "cz",
+        "categoryName": "Socket",
+        "janusProfiles": [
+            "outlet_dp1"
+        ]
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "pc",
+        "categoryName": "Power Strip",
+        "janusProfiles": [
+            "outlet_dp1"
+        ]
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "clkg",
+        "categoryName": "Curtain Switch"
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "jdcljqr",
+        "categoryName": "Curtain Robot"
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "wk",
+        "categoryName": "Thermostat"
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "dlq",
+        "categoryName": "Circuit Breaker"
+    },
+    {
+        "firstClassCategory": "Electrician Category",
+        "categoryCode": "ckmkzq",
+        "categoryName": "Garage Door Opener"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "wsdcg",
+        "categoryName": "Temperature and Humidity Sensor"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "mcs",
+        "categoryName": "Door Window Sensor",
+        "janusProfiles": [
+            "contact_dp1"
+        ]
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "ywbj",
+        "categoryName": "Smoke Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "rqbj",
+        "categoryName": "Gas Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "pir",
+        "categoryName": "PIR Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "sj",
+        "categoryName": "Water Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "pm25",
+        "categoryName": "PM2.5 Sensor"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "hps",
+        "categoryName": "Human Presence Sensor"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "sos",
+        "categoryName": "Emergency Button"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "ldcg",
+        "categoryName": "Luminance Sensor"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "ms",
+        "categoryName": "Lock"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "sp",
+        "categoryName": "Smart Camera"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "sgbj",
+        "categoryName": "Siren Alarm"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "zd",
+        "categoryName": "Vibration Sensor"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "co2bj",
+        "categoryName": "CO2 Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "cobj",
+        "categoryName": "CO Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "jqbj",
+        "categoryName": "Formaldehyde Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "jwbj",
+        "categoryName": "Methane Detector"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "voc",
+        "categoryName": "Volatile Organic Compound Sensor"
+    },
+    {
+        "firstClassCategory": "Security & Sensors",
+        "categoryCode": "ylcg",
+        "categoryName": "Pressure Sensor"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "dj",
+        "categoryName": "Light",
+        "janusProfiles": [
+            "light_dp1",
+            "dimmer_1_2",
+            "rgb_1_2"
+        ]
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "dd",
+        "categoryName": "Light Strip",
+        "janusProfiles": [
+            "light_dp1",
+            "dimmer_1_2",
+            "rgb_1_2"
+        ]
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "fwl",
+        "categoryName": "Ambient light",
+        "janusProfiles": [
+            "light_dp1",
+            "dimmer_1_2",
+            "rgb_1_2"
+        ]
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "dc",
+        "categoryName": "Light string",
+        "janusProfiles": [
+            "light_dp1",
+            "dimmer_1_2",
+            "rgb_1_2"
+        ]
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "xdd",
+        "categoryName": "Ceiling Light",
+        "janusProfiles": [
+            "light_dp1",
+            "dimmer_1_2",
+            "rgb_1_2"
+        ]
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "fsd",
+        "categoryName": "Ceiling Fan Light"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "fwd",
+        "categoryName": "Ambient Light",
+        "janusProfiles": [
+            "light_dp1",
+            "dimmer_1_2",
+            "rgb_1_2"
+        ]
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "gyd",
+        "categoryName": "Motion Sensor Light"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "jsq",
+        "categoryName": "Humidifier Light"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "tgkg",
+        "categoryName": "Dimmer Switch"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "tgq",
+        "categoryName": "Dimmer"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "tyndj",
+        "categoryName": "Solar Light"
+    },
+    {
+        "firstClassCategory": "Lighting",
+        "categoryCode": "ykq",
+        "categoryName": "Remote Control"
+    },
+    {
+        "firstClassCategory": "Kitchen Appliances",
+        "categoryCode": "bh",
+        "categoryName": "Smart Kettle"
+    },
+    {
+        "firstClassCategory": "Kitchen Appliances",
+        "categoryCode": "kfj",
+        "categoryName": "Coffee Maker"
+    },
+    {
+        "firstClassCategory": "Energy",
+        "categoryCode": "zndb",
+        "categoryName": "Smart Electricity Meter"
+    }
+]

@@ -1,0 +1,59 @@
+name: AI skill analysis
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check Copilot credentials
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$COPILOT_GITHUB_TOKEN" ]; then
+            echo "::error::Set the COPILOT_GITHUB_TOKEN Actions secret with Copilot Requests permission."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install Copilot CLI
+        run: |
+          npm install --prefix "$RUNNER_TEMP/copilot-cli" --ignore-scripts \
+            --no-save --no-audit --no-fund @github/copilot@1.0.129
+
+      - name: Analyze skills
+        id: audit
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          AI_ANALYSIS_MODEL: ${{ vars.AI_ANALYSIS_MODEL }}
+        run: |
+          python3 .github/scripts/ai_analysis.py \
+            --copilot "$RUNNER_TEMP/copilot-cli/node_modules/.bin/copilot" \
+            --output build/ai-analysis
+
+      - name: Publish job summary
+        if: ${{ always() && steps.audit.outcome != 'skipped' }}
+        run: cat build/ai-analysis/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload analysis reports
+        if: ${{ always() && steps.audit.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ai-skill-analysis
+          path: build/ai-analysis/
+          if-no-files-found: error
+          retention-days: 14

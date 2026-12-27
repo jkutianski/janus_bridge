@@ -1,0 +1,72 @@
+name: Build release firmware
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IDF_TOOLS_PATH: ${{ runner.temp }}/espressif
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install ESP-IDF 5.5.2 for ESP32-S3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git wget flex bison gperf python3 python3-pip \
+            python3-venv cmake ninja-build ccache libffi-dev libssl-dev \
+            dfu-util libusb-1.0-0
+          git clone --branch v5.5.2 --depth 1 --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/esp-idf"
+          "$RUNNER_TEMP/esp-idf/install.sh" esp32s3
+
+      - name: Build firmware
+        run: |
+          source "$RUNNER_TEMP/esp-idf/export.sh"
+          idf.py build
+          git diff --exit-code -- sdkconfig dependencies.lock
+
+      - name: Package firmware and notices
+        run: |
+          mkdir -p build/release/flash/{bootloader,partition_table,Documentation,web}
+          cp build/bootloader/bootloader.bin build/release/flash/bootloader/
+          cp build/partition_table/partition-table.bin build/release/flash/partition_table/
+          cp build/flash_args build/flasher_args.json build/ota_data_initial.bin \
+            build/bridge_tuya_matter.bin build/release/flash/
+          cp README.md LICENSE build/release/flash/
+          cp Documentation/THIRD_PARTY_NOTICES.md build/release/flash/Documentation/
+          cp web/qrcode.LICENSE.txt build/release/flash/web/
+          cp -R third_party_licenses build/release/flash/
+          python3 -c 'import json, pathlib, sys; root = pathlib.Path("build/release/flash"); files = json.loads((root / "flasher_args.json").read_text())["flash_files"]; missing = [name for name in files.values() if not (root / name).is_file()]; sys.exit("Missing flash files: " + ", ".join(missing) if missing else 0)'
+          cp build/bridge_tuya_matter.bin build/release/janus-bridge-ota.bin
+          (
+            cd build/release/flash
+            python3 -m zipfile -c ../janus-bridge-esp32s3-flash.zip \
+              bootloader partition_table flash_args flasher_args.json ota_data_initial.bin \
+              bridge_tuya_matter.bin README.md LICENSE Documentation web third_party_licenses
+          )
+          (
+            cd build/release
+            sha256sum janus-bridge-esp32s3-flash.zip janus-bridge-ota.bin > SHA256SUMS
+          )
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            build/release/janus-bridge-esp32s3-flash.zip \
+            build/release/janus-bridge-ota.bin \
+            build/release/SHA256SUMS
