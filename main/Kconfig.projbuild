@@ -27,13 +27,13 @@ menu "Bridge OLED"
         int "OLED SDA GPIO"
         depends on BRIDGE_OLED_ENABLE
         range 0 48
-        default 8
+        default 4
 
     config BRIDGE_OLED_SCL
         int "OLED SCL GPIO"
         depends on BRIDGE_OLED_ENABLE
         range 0 48
-        default 9
+        default 5
 endmenu
 
 menu "Bridge status LED"

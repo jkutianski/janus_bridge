@@ -4,6 +4,7 @@
 /build_*/
 /managed_components/
 /sdkconfig.old
+/site/firmware/
 
 # Local Python environments and caches
 /.venv/

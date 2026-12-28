@@ -84,6 +84,38 @@ interface and keep the flash ZIP with the firmware for its license notices.
 
 ## Build and flash
 
+### Project website and browser installation
+
+The bilingual project landing page is in [site](site/index.html), separate from
+the bridge's embedded web interface. It includes requirements, getting-started
+instructions and an ESP Web Tools USB installer for ESP32-S3 N16R8.
+
+To publish at `https://jkutianski.github.io/janus_bridge/`, select **GitHub Actions**
+under repository **Settings > Pages > Build and deployment**, then run
+**Deploy project website** or push a website change to `main`. The workflow also
+runs after a successful **Build release firmware** workflow. It downloads the
+latest stable release, verifies the flash ZIP against `SHA256SUMS`, merges its
+images with the release's flash settings and offsets, and hosts the firmware and
+license notices alongside the website. A missing or incomplete release fails
+deployment rather than publishing a broken installer.
+
+The browser installer requires desktop Chrome/Edge with Web Serial, HTTPS (or localhost) and a
+USB serial connection (not DFU). It uses pinned ESP Web Tools 10.5.2 from unpkg;
+loading that external module requires internet access. The landing page is
+bilingual; ESP Web Tools controls its own installation dialog language.
+Installation requires explicit acknowledgement and **erases all flash**,
+including Wi-Fi, devices, accounts, TLS identity and Matter fabrics. It is only
+for initial installation; back up existing configurations and use the bridge's
+OTA updater for routine updates. Browser installation does not configure Wi-Fi
+because Janus does not implement Improv Serial. Use the release README for
+hardware pin settings and Wi-Fi configuration.
+
+Run the focused website tests with `npm test --prefix site`. For a local preview,
+serve the repository over localhost HTTP using a static server and open `/site/`;
+the installation control remains unavailable without generated release firmware
+in `site/firmware`. Do not commit generated firmware. USB flashing still requires
+hardware validation; a successful Pages deployment is not a hardware test.
+
 ### Visual Studio Code
 
 Install and configure the Espressif ESP-IDF extension, then use
@@ -739,18 +771,18 @@ With the bridge powered off, connect the 3.3 V OLED as follows:
 | --- | --- |
 | VCC | 3V3 |
 | GND | GND |
-| SDA | GPIO8 |
-| SCL | GPIO9 |
+| SDA | GPIO4 |
+| SCL | GPIO5 |
 
-GPIO8 and GPIO9 are the default I2C pins. The following AI-generated
+GPIO4 and GPIO5 are the default I2C pins. The following AI-generated
 YD-ESP32-S3 pinout illustration is a reference; verify the pinout and available
 GPIOs on your specific board.
 
 ![YD-ESP32-S3 board pinout](Documentation/ESP32%20S3-N16R8.webp)
 
 Use a module compatible with 3.3 V power and logic. I2C pull-ups must go to
-3.3 V, not 5 V; most OLED modules include them. GPIO8/9 are unused by this
-application; verify they are exposed and free on your particular board.
+3.3 V, not 5 V; most OLED modules include them. Verify GPIO4 and GPIO5 are
+exposed and free on your particular board.
 The firmware probes addresses `0x3C` and `0x3D`.
 Select the controller that matches your display under `idf.py menuconfig` >
 **Bridge OLED** > **OLED controller**. The controller cannot be identified
@@ -762,9 +794,13 @@ The project defaults are:
 CONFIG_BRIDGE_OLED_ENABLE=y
 CONFIG_BRIDGE_OLED_CONTROLLER_SH1106=y
 # CONFIG_BRIDGE_OLED_ROTATE_180 is not set
-CONFIG_BRIDGE_OLED_SDA=8
-CONFIG_BRIDGE_OLED_SCL=9
+CONFIG_BRIDGE_OLED_SDA=4
+CONFIG_BRIDGE_OLED_SCL=5
 ```
+
+Existing `sdkconfig` files retain their configured pins; update them with
+`idf.py menuconfig` if needed. Previously published firmware is unchanged:
+check the README in its release ZIP for its actual pin settings.
 
 For SSD1306, select **SSD1306** instead (`CONFIG_BRIDGE_OLED_CONTROLLER_SSD1306=y`).
 To mount either controller upside down, enable **Bridge OLED** >
