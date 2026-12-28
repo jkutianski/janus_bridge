@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mergeArguments, firmwareManifest } from "./prepare-firmware.js";
 import { languageForBrowser, messages } from "./messages.js";
 
@@ -24,6 +26,35 @@ test("initial install merges all release offsets with the actual flash settings"
     assert.throws(() => mergeArguments(root, { ...config, extra_esptool_args: { chip: "esp32" } }), /ESP32-S3/);
     assert.throws(() => mergeArguments(root, { ...config, flash_files: { ...config.flash_files, "0x0": "../boot.bin" } }), /unsafe/);
     assert.throws(() => mergeArguments(root, { ...config, flash_files: { "0x0": "boot.bin" } }), /Incomplete/);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("firmware preparation invokes the installed esptool module", (t) => {
+  const check = spawnSync("python", ["-m", "esptool", "version"], { encoding: "utf8" });
+  if (check.error?.code === "ENOENT" || /No module named esptool/.test(check.stderr ?? "")) {
+    t.skip("Python with esptool is not installed");
+    return;
+  }
+  assert.ifError(check.error);
+  assert.equal(check.status, 0, check.stderr);
+
+  const root = mkdtempSync(join(tmpdir(), "janus-site-"));
+  try {
+    const files = { "0x0": "boot.bin", "0x8000": "partition.bin", "0x3a000": "ota.bin", "0x50000": "app.bin" };
+    for (const [offset, name] of Object.entries(files)) writeFileSync(join(root, name), Buffer.from([Number(offset) >> 15 & 255]));
+    writeFileSync(join(root, "flasher_args.json"), JSON.stringify({
+      extra_esptool_args: { chip: "esp32s3" },
+      flash_settings: { flash_size: "16MB", flash_mode: "dio", flash_freq: "80m" },
+      flash_files: files,
+    }));
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./prepare-firmware.js", import.meta.url)), root, "v-test"], { encoding: "utf8" });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const merged = readFileSync(join(root, "merged-firmware.bin"));
+    for (const offset of Object.keys(files)) assert.equal(merged[Number(offset)], Number(offset) >> 15 & 255);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")), firmwareManifest("v-test"));
   } finally {
     rmSync(root, { recursive: true });
   }

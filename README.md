@@ -110,7 +110,9 @@ OTA updater for routine updates. Browser installation does not configure Wi-Fi
 because Janus does not implement Improv Serial. Use the release README for
 hardware pin settings and Wi-Fi configuration.
 
-Run the focused website tests with `npm test --prefix site`. For a local preview,
+Run the focused website tests with `npm test --prefix site`. The firmware
+preparation test requires `esptool==4.14.0` in the `python` environment and
+is skipped when Python or esptool is unavailable. For a local preview,
 serve the repository over localhost HTTP using a static server and open `/site/`;
 the installation control remains unavailable without generated release firmware
 in `site/firmware`. Do not commit generated firmware. USB flashing still requires

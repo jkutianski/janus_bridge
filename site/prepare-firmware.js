@@ -46,7 +46,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const root = resolve(rootArgument);
   const manifest = firmwareManifest(version);
   const config = JSON.parse(readFileSync(resolve(root, "flasher_args.json"), "utf8"));
-  const result = spawnSync("esptool", mergeArguments(root, config), { stdio: "inherit" });
+  const result = spawnSync("python", ["-m", "esptool", ...mergeArguments(root, config)], { stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`esptool merge failed: ${result.status}`);
   if (!existsSync(resolve(root, "merged-firmware.bin"))) throw new Error("Merged firmware was not generated");
