@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Janus Bridge connects Tuya LAN devices to Matter. Install ESP32-S3 firmware directly from your browser.">
+  <title>Janus Bridge · Tuya to Matter</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#home" aria-label="Janus Bridge"><img src="favicon.svg" alt="" width="40" height="40"><span>JANUS BRIDGE</span></a>
+    <nav aria-label="Navigation">
+      <a href="#features" data-i18n="navFeatures">Proyecto</a>
+      <a href="#install" data-i18n="navInstall">Instalar</a>
+      <a href="#start" data-i18n="navStart">Primeros pasos</a>
+      <button id="language" type="button" aria-label="Switch to English">EN</button>
+    </nav>
+  </header>
+  <main id="home">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">LOCAL FIRST / OPEN SOURCE</p>
+        <h1 data-i18n="heroTitle">Tus dispositivos Tuya.<br>Un puente a Matter.</h1>
+        <p class="intro" data-i18n="heroText">Janus Bridge conecta dispositivos Tuya y Smart Life de tu red local con un controlador Matter usando un ESP32-S3.</p>
+        <div class="actions">
+          <a class="button primary" href="#install" data-i18n="installAction">Instalar firmware</a>
+          <a class="button" href="https://github.com/jkutianski/janus_bridge" data-i18n="sourceAction">Ver código</a>
+        </div>
+        <p class="muted" data-i18n="development">Firmware en desarrollo. No implica certificación Matter ni compatibilidad con todos los dispositivos Tuya.</p>
+      </div>
+      <div class="bridge-visual" aria-hidden="true">
+        <span class="device">TUYA<br><small>LAN</small></span>
+        <span class="connection"></span>
+        <div class="chip"><span>JANUS</span><small>ESP32-S3</small><i></i></div>
+        <span class="connection"></span>
+        <span class="device">MATTER<br><small>CONTROLLER</small></span>
+      </div>
+    </section>
+    <section id="features">
+      <p class="eyebrow" data-i18n="featuresLabel">UN PUENTE, NO OTRA NUBE</p>
+      <h2 data-i18n="featuresTitle">Control local. Conexión abierta.</h2>
+      <div class="cards">
+        <article><span class="number">01</span><h3 data-i18n="localTitle">Tuya por LAN</h3><p data-i18n="localText">Descubrimiento y control local con protocolos Tuya 3.3, 3.4 y 3.5. Requiere ID, clave local y mapeo de DP de cada dispositivo.</p></article>
+        <article><span class="number">02</span><h3 data-i18n="matterTitle">Un puente Matter</h3><p data-i18n="matterText">Expone los dispositivos configurados como endpoints Matter. Usa un controlador que admita puentes, como Google Home o Apple Home.</p></article>
+        <article><span class="number">03</span><h3 data-i18n="manageTitle">Tu panel local</h3><p data-i18n="manageText">Interfaz HTTPS para administrar dispositivos, importar y exportar configuración, consultar diagnósticos y actualizar por OTA.</p></article>
+      </div>
+    </section>
+    <section id="install" class="installer">
+      <div>
+        <p class="eyebrow">USB / WEB SERIAL</p>
+        <h2 data-i18n="installTitle">De cero a Janus.</h2>
+        <p data-i18n="installText">Instala la última versión estable desde el navegador, sin instalar ESP-IDF.</p>
+        <ul class="requirements">
+          <li data-i18n="hardware">ESP32-S3 N16R8: 16 MB de flash y 8 MB de PSRAM octal.</li>
+          <li data-i18n="usb">Cable USB de datos y puerto USB serie/UART. No es un flasheador DFU.</li>
+          <li data-i18n="browser">Chrome o Edge de escritorio con Web Serial, usando HTTPS o localhost.</li>
+          <li data-i18n="display">La creación y recuperación de cuentas requiere una OLED SH1106 o SSD1306 de 128×64 a 3,3 V. El controlador y los pines I2C están definidos al compilar la versión: consulta el README dentro de su ZIP antes de conectar la pantalla. Para cambiarlos, debes compilar otro firmware.</li>
+        </ul>
+        <p class="muted" data-i18n="drivers">Si no aparece un puerto, revisa el cable y el controlador USB de tu placa. Cierra otros monitores serie. Si no conecta, mantén BOOT, pulsa RESET y suelta BOOT para entrar en modo descarga.</p>
+      </div>
+      <div class="install-panel">
+        <span class="badge">ESP32-S3 · N16R8</span>
+        <h3 id="release-title" data-i18n="releaseTitle">Última versión</h3>
+        <p id="release-status" role="status" data-i18n="loading">Comprobando firmware…</p>
+        <div class="warning">
+          <strong data-i18n="warningTitle">Solo instalación inicial</strong>
+          <p data-i18n="warningText">Esta instalación borra la flash y escribe el cargador de arranque, las particiones, los metadatos OTA y la aplicación. Perderás Wi-Fi, dispositivos, cuentas, identidad TLS y fabrics (redes) de Matter. Exporta la configuración antes de continuar. Para actualizaciones habituales, usa OTA desde el panel del puente.</p>
+          <p><strong data-i18n="powerWarning">No desconectes el dispositivo ni interrumpas su alimentación mientras se borra la flash o se instala Janus. Espera a que el instalador confirme que terminó.</strong></p>
+        </div>
+        <label class="consent"><input id="erase-consent" type="checkbox" disabled><span data-i18n="consent">Entiendo que se borrará el dispositivo por completo y he respaldado mis datos.</span></label>
+        <div id="install-control"></div>
+        <p id="browser-status" class="muted" role="status"></p>
+        <p id="tool-status" class="muted" role="status"></p>
+        <a id="release-link" href="https://github.com/jkutianski/janus_bridge/releases/latest" data-i18n="downloads">Descargas y notas de la versión ↗</a>
+        <p class="muted" data-i18n="privacy">La conexión USB requiere tu permiso. No introduzcas claves locales ni credenciales en esta web; configúralas solo en tu puente local.</p>
+      </div>
+    </section>
+    <section id="start">
+      <p class="eyebrow" data-i18n="startLabel">DESPUÉS DE INSTALAR</p>
+      <h2 data-i18n="startTitle">Tu red, tus dispositivos.</h2>
+      <ol class="steps">
+        <li><h3 data-i18n="wifiTitle">Vincula Matter y configura Wi-Fi</h3><p data-i18n="wifiText">En tu controlador Matter, escanea el QR o introduce el código manual que muestra la OLED. Completa la vinculación de Matter y la configuración Wi-Fi de 2,4 GHz desde el controlador, no desde este instalador.</p></li>
+        <li><h3 data-i18n="accountTitle">Abre el panel HTTPS</h3><p data-i18n="accountText">Consulta la IP en la OLED. El certificado es autofirmado: aunque la comunicación está cifrada, no garantiza la identidad del dispositivo y un impostor podría interceptarla. Crea una cuenta con el código de la pantalla.</p></li>
+        <li><h3 data-i18n="devicesTitle">Añade tus dispositivos Tuya</h3><p data-i18n="devicesText">Carga el ID, la clave local, el protocolo y los DP de cada dispositivo. Sus endpoints se publicarán en el puente ya vinculado. Para otro controlador, abre una nueva ventana de vinculación desde el panel.</p></li>
+      </ol>
+      <a class="button" href="https://github.com/jkutianski/janus_bridge#readme" data-i18n="guideAction">Leer documentación completa ↗</a>
+    </section>
+  </main>
+  <footer><span>JANUS BRIDGE · Apache-2.0</span><a href="https://github.com/jkutianski/janus_bridge" data-i18n="sourceAction">Ver código</a><a href="firmware/Documentation/THIRD_PARTY_NOTICES.md" data-i18n="notices">Avisos de terceros</a></footer>
+</body>
+</html>
