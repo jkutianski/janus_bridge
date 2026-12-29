@@ -175,7 +175,7 @@ described below are runtime settings, separate from build-time options.
 
 Set the Janus Bridge firmware version under **Application manager > Project
 version** in menuconfig. **Get the project version from Kconfig** must remain
-enabled. The default is `1`, matching the previous build version; use at most
+enabled. The checked-in configuration uses `0.0.3`; use at most
 31 ASCII characters. This version is embedded in the ESP-IDF application
 description, reported as the Matter software version string, and displayed in
 the web sidebar and OLED status screen. On the OLED, versions longer than
