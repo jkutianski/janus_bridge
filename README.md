@@ -5,6 +5,9 @@ their configured data points (DPs) as bridged Matter endpoints. The embedded
 Janus Bridge web interface manages devices over HTTPS; an optional SH1106 or SSD1306 OLED
 shows connection status and commissioning information.
 
+Visit the [Janus Bridge website](https://jkutianski.github.io/janus_bridge/) for
+an overview, getting-started instructions, and browser-based USB installation.
+
 ## Current status
 
 - Tuya LAN discovery, TCP communication, reconnection, and protocol 3.3/3.4/3.5
@@ -22,14 +25,15 @@ shows connection status and commissioning information.
 - Optional SH1106 or SSD1306 128x64 I2C display and BOOT-button pairing/factory reset.
 - Host C++ tests and Node.js web-interface tests.
 
-Web/OLED labels and documentation are in English. Saved device names are
+The embedded web/OLED labels and documentation are in English; the project
+website is available in English and Spanish. Saved device names are
 preserved as entered. This is development firmware, not a claim of Matter
 certification or compatibility with every Tuya product.
 
 ## Requirements
 
 - ESP32-S3 N16R8 (16 MB flash, 8 MB octal PSRAM);
-- ESP-IDF **5.5.2**, the version used to build and flash the current firmware;
+- ESP-IDF **5.5.2** to build the firmware or flash it from the command line;
 - a 2.4 GHz Wi-Fi network with local connectivity to the Tuya devices;
 - a Matter controller supporting bridges, such as Google Home or Apple Home;
 - the device ID, current local key, protocol version, IP, and appropriate DP
@@ -86,11 +90,35 @@ interface and keep the flash ZIP with the firmware for its license notices.
 
 ### Project website and browser installation
 
-The bilingual project landing page is in [site](site/index.html), separate from
-the bridge's embedded web interface. It includes requirements, getting-started
-instructions and an ESP Web Tools USB installer for ESP32-S3 N16R8.
+The [Janus Bridge website](https://jkutianski.github.io/janus_bridge/) is
+separate from the bridge's embedded web interface. It provides an overview,
+requirements, getting-started instructions, release downloads, and an ESP Web
+Tools USB installer for ESP32-S3 N16R8. The website selects Spanish for Spanish
+browser locales and English otherwise; use the language button to switch.
 
-To publish at `https://jkutianski.github.io/janus_bridge/`, select **GitHub Actions**
+The browser installer requires desktop Chrome or Edge with Web Serial, a USB
+data cable, and a USB serial/UART connection (not DFU). It runs over HTTPS or
+localhost and does not require ESP-IDF. Loading ESP Web Tools 10.5.2 from unpkg
+requires internet access; the installation dialog controls its own language.
+
+**Initial installation erases all flash**, including Wi-Fi, devices, accounts,
+TLS identity, and Matter fabrics. Back up existing configurations first and use
+the bridge's OTA updater for routine updates.
+
+1. Connect the ESP32-S3 by USB and open the
+   [website installer](https://jkutianski.github.io/janus_bridge/#install).
+2. Review the displayed release, its hardware requirements, and the erase
+   warning. Check the README in the release ZIP for its OLED controller and pin
+   settings; these may differ from the current source defaults.
+3. Confirm the erase acknowledgement, select **Install firmware**, choose the
+   serial port, and follow the installer prompts. Do not disconnect power or
+   USB until installation completes.
+4. Pair with a bridge-capable Matter controller and provision 2.4 GHz Wi-Fi.
+   The browser installer does not configure Wi-Fi because Janus does not
+   implement Improv Serial. A working OLED is required for web account
+   creation and recovery. See [First use and commissioning](#first-use-and-commissioning).
+
+The website source is in [site](site/index.html). To deploy it, select **GitHub Actions**
 under repository **Settings > Pages > Build and deployment**, then run
 **Deploy project website** or push a website change to `main`. The workflow also
 runs after a successful **Build release firmware** workflow. It downloads the
@@ -98,17 +126,6 @@ latest stable release, verifies the flash ZIP against `SHA256SUMS`, merges its
 images with the release's flash settings and offsets, and hosts the firmware and
 license notices alongside the website. A missing or incomplete release fails
 deployment rather than publishing a broken installer.
-
-The browser installer requires desktop Chrome/Edge with Web Serial, HTTPS (or localhost) and a
-USB serial connection (not DFU). It uses pinned ESP Web Tools 10.5.2 from unpkg;
-loading that external module requires internet access. The landing page is
-bilingual; ESP Web Tools controls its own installation dialog language.
-Installation requires explicit acknowledgement and **erases all flash**,
-including Wi-Fi, devices, accounts, TLS identity and Matter fabrics. It is only
-for initial installation; back up existing configurations and use the bridge's
-OTA updater for routine updates. Browser installation does not configure Wi-Fi
-because Janus does not implement Improv Serial. Use the release README for
-hardware pin settings and Wi-Fi configuration.
 
 Run the focused website tests with `npm test --prefix site`. The firmware
 preparation test requires `esptool==4.14.0` in the `python` environment and
