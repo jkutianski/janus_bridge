@@ -250,6 +250,13 @@ bridge; controllers and Tuya devices may need time to reconnect.
 Do not use `erase-flash` for routine updates. Back up configuration before
 changing the partition layout or performing a factory reset.
 
+If the main or factory NVS partition cannot be initialized, startup stops
+without automatically erasing either partition. Check the serial log and
+preserve the flash contents for recovery; do not factory-reset or erase flash
+unless the resulting loss of configuration is acceptable. A pending OTA image
+requests rollback on this failure. Older firmware may still erase NVS on
+initialization errors, so take care when downgrading or rolling back.
+
 [partitions.csv](partitions.csv) defines 196 KiB of NVS at `0x9000`, factory data,
 and three equal 5.1875 MiB application partitions (`factory`, `ota_0`, `ota_1`).
 Web assets remain embedded in the application; there is no storage filesystem.

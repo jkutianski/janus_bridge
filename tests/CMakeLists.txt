@@ -32,6 +32,11 @@ target_compile_features(device_storage_test PRIVATE cxx_std_17)
 target_include_directories(device_storage_test PRIVATE device_storage_stubs web_auth_stubs ../main)
 add_test(NAME device_storage_test COMMAND device_storage_test)
 
+add_executable(storage_startup_test storage_startup_test.cpp ../main/storage_startup.cpp)
+target_compile_features(storage_startup_test PRIVATE cxx_std_17)
+target_include_directories(storage_startup_test PRIVATE storage_startup_stubs web_auth_stubs ../main)
+add_test(NAME storage_startup_test COMMAND storage_startup_test)
+
 add_executable(reconnect_policy_test reconnect_policy_test.cpp)
 target_compile_features(reconnect_policy_test PRIVATE cxx_std_17)
 target_include_directories(reconnect_policy_test PRIVATE ../main)

@@ -1,7 +1,7 @@
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/Kconfig.projbuild")
 
 idf_component_register(
-    SRCS "app_main.cpp" "tuya_bridge.cpp" "tuya_protocol.cpp" "device_storage.cpp" "dp_profiles.cpp" "web_server.cpp" "web_tls.cpp" "web_auth.cpp" "ota_update.cpp" "oled_display.cpp" "oled_settings.cpp" "matter_service.cpp" "recent_error.cpp" "status_led.cpp" "status_led_settings.cpp"
+    SRCS "app_main.cpp" "tuya_bridge.cpp" "tuya_protocol.cpp" "device_storage.cpp" "storage_startup.cpp" "dp_profiles.cpp" "web_server.cpp" "web_tls.cpp" "web_auth.cpp" "ota_update.cpp" "oled_display.cpp" "oled_settings.cpp" "matter_service.cpp" "recent_error.cpp" "status_led.cpp" "status_led_settings.cpp"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_https_server mbedtls nvs_flash esp_netif esp_lcd esp_driver_i2c esp_driver_rmt app_update bootloader_support spi_flash esp_partition
     EMBED_FILES "../web/index.html"

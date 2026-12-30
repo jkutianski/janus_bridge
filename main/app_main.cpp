@@ -22,6 +22,7 @@
 #include "web_auth.h"
 #include "ota_update.h"
 #include "status_led.h"
+#include "storage_startup.h"
 
 #include <app/clusters/on-off-server/on-off-server.h>
 
@@ -164,55 +165,6 @@ static void got_ip_handler(void *arg,
     log_station_ip();
 }
 
-static esp_err_t initialize_matter_identity(bool preserve_on_failure)
-{
-    esp_err_t err = nvs_flash_init_partition("fctry");
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
-        err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        if (!preserve_on_failure) {
-            err = nvs_flash_erase_partition("fctry");
-            if (err == ESP_OK) {
-                err = nvs_flash_init_partition("fctry");
-            }
-        }
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Factory partition initialization failed: %d", err);
-        return err;
-    }
-
-    nvs_handle_t handle;
-    err = nvs_open_from_partition(
-        "fctry", "chip-factory", NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Factory partition unavailable: %d", err);
-        return err;
-    }
-
-    err = nvs_set_str(handle, "vendor-name", "BaldPower");
-    if (err == ESP_OK) {
-        err = nvs_set_str(handle, "product-name", "Janus Bridge");
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_str(handle, "product-label", "Janus Bridge");
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_u32(handle, "vendor-id", 0xFFF1);
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_u32(handle, "product-id", 0x8001);
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-
-    nvs_close(handle);
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "Matter identity: BaldPower / Janus Bridge");
-    }
-    return err;
-}
-
 static esp_err_t app_attribute_update_cb(
     callback_type_t type,
     uint16_t endpoint_id,
@@ -285,17 +237,12 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(esp_event_handler_register(
         IP_EVENT, IP_EVENT_STA_GOT_IP, got_ip_handler, nullptr));
 
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        if (ota_pending) {
-            ESP_LOGE(TAG, "NVS initialization failed during OTA validation; preserving data");
-            bridge::ota::finish_validation(false);
-            return;
-        }
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
+    esp_err_t err = bridge::storage::initialize();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Storage initialization failed; bridge startup stopped");
+        bridge::ota::finish_validation(false);
+        return;
     }
-    ESP_ERROR_CHECK(err);
     err = bridge::led::initialize_settings();
     if (err == ESP_OK) err = bridge::led::start();
     if (err != ESP_OK) ESP_LOGE(TAG, "Status LED unavailable: %s", esp_err_to_name(err));
@@ -303,13 +250,6 @@ extern "C" void app_main()
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "OLED settings unavailable; keeping display on");
     }
-    err = initialize_matter_identity(ota_pending);
-    if (err != ESP_OK && ota_pending) {
-        bridge::ota::finish_validation(false);
-        return;
-    }
-    ESP_ERROR_CHECK_WITHOUT_ABORT(err);
-
     node::config_t node_config;
     node_t *node = node::create(&node_config, app_attribute_update_cb, nullptr);
     if (!node) {
