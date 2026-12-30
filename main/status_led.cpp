@@ -47,7 +47,7 @@ void led_task(void *)
             commissioned = !uncommissioned;
             window = status.window_open;
             commissioning = status.commissioning_active;
-            next_status_poll = esp_timer_get_time() + 50000;
+            next_status_poll = esp_timer_get_time() + 200000;
         }
         State state = select_state(booting.load(), uncommissioned, window,
                                    commissioning, updating.load(), commissioned,

@@ -773,6 +773,8 @@ each state. Booting, uncommissioned, commissioning window open, active
 commissioning, OTA update, idle and web page open support off, solid, blink and breathe;
 Tuya and Matter activity support only off and solid. Active commissioning is indicated while
 the Matter fail-safe is armed; this can also include other fail-safe operations.
+The LED checks Matter commissioning state at most five times per second while
+the bridge is ready and not booting or updating.
 Priority is OTA, boot, active commissioning, open window, uncommissioned,
 web page open, activity and commissioned idle. The initial build defaults are:
 
