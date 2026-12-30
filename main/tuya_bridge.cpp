@@ -2,6 +2,7 @@
 #include "tuya_liveness.h"
 #include "device_operation_gate.h"
 #include "dp_mapping.h"
+#include "matter_endpoint_restore.h"
 #include "recent_error.h"
 #include "reconnect_policy.h"
 #include "status_led.h"
@@ -1764,9 +1765,9 @@ esp_err_t sync_device_matter_name(uint16_t dev_idx)
     return ESP_OK;
 }
 
-esp_err_t create_matter_endpoints(esp_matter::node_t *node)
+esp_err_t create_matter_endpoints(esp_matter::node_t *node, bool require_all)
 {
-    for (uint16_t dev_idx = 0; dev_idx < TUYA_DEVICE_COUNT; ++dev_idx) {
+    return bridge::restore_matter_endpoints(TUYA_DEVICE_COUNT, require_all, [&](uint16_t dev_idx) {
         tuya_devs[dev_idx].socket_fd = -1;
         esp_err_t err = create_device_matter_endpoints(node, dev_idx);
         if (err == ESP_OK && tuya_devs[dev_idx].dev_id[0] != '\0') {
@@ -1778,9 +1779,8 @@ esp_err_t create_matter_endpoints(esp_matter::node_t *node)
             persistence_uncertain[dev_idx] = true;
             set_device_error(dev_idx, "Matter endpoint error");
         }
-    }
-
-    return ESP_OK;
+        return err;
+    });
 }
 
 } // namespace
@@ -1793,7 +1793,8 @@ esp_err_t tuya_bridge_discover_devices(
     return discover_devices_impl(json_out, json_out_size, timeout_ms);
 }
 
-esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *aggregator)
+esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *aggregator,
+                           bool require_restored_endpoints)
 {
     std::string profile_error;
     if (!bridge::profiles::parse(reinterpret_cast<const char *>(profiles_json_start),
@@ -1833,7 +1834,7 @@ esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *agg
         }
     }
 
-    esp_err_t err = create_matter_endpoints(node);
+    esp_err_t err = create_matter_endpoints(node, require_restored_endpoints);
     if (err != ESP_OK) {
         return err;
     }

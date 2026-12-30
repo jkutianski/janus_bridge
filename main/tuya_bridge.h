@@ -63,7 +63,8 @@ struct ep_map_t {
     uint16_t dp_id;
 };
 
-esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *aggregator);
+esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *aggregator,
+                           bool require_restored_endpoints);
 esp_err_t tuya_bridge_set_device(
     uint16_t dev_idx,
     const char *ip,

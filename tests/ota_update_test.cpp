@@ -1,4 +1,5 @@
 #include "ota_update.h"
+#include "matter_endpoint_restore.h"
 #include "status_led.h"
 #include <algorithm>
 #include <cassert>
@@ -254,16 +255,42 @@ int main(int argc, char **argv)
     assert(unknown_state.output.find("image_state_unavailable") != std::string::npos);
     state_error = ESP_OK;
     image_state = ESP_OTA_IMG_PENDING_VERIFY;
+    unsigned restored = 0;
+    const auto restore = [&](uint16_t device) {
+        ++restored;
+        return device == 1 ? ESP_FAIL : ESP_OK;
+    };
+    assert(bridge::restore_matter_endpoints(3, false, restore) == ESP_OK);
+    assert(restored == 3);
+    restored = 0;
+    assert(bridge::restore_matter_endpoints(3, true, restore) == ESP_FAIL);
+    assert(restored == 3);
+    restored = 0;
+    assert(bridge::restore_matter_endpoints(3, true, [&](uint16_t) {
+        ++restored;
+        return ESP_OK;
+    }) == ESP_OK);
+    assert(restored == 3);
+    assert(bridge::restore_matter_endpoints(0, true, restore) == ESP_OK);
+    assert(bridge::restore_matter_endpoints(3, true, [](uint16_t device) {
+        return device == 0 ? ESP_ERR_INVALID_STATE :
+               device == 2 ? ESP_FAIL : ESP_OK;
+    }) == ESP_ERR_INVALID_STATE);
+
     pending = false;
     assert(start_validation(pending) == ESP_OK && pending && worker);
-    finish_validation(true);
+    const esp_err_t restored_ok = bridge::restore_matter_endpoints(
+        3, pending, [](uint16_t) { return ESP_OK; });
+    finish_validation(restored_ok == ESP_OK);
     worker(nullptr);
     assert(confirmed_count == 1 && rollback_count == 0);
     notification = 0;
     assert(start_validation(pending) == ESP_OK && pending);
-    finish_validation(false);
+    const esp_err_t endpoint_error =
+        bridge::restore_matter_endpoints(3, pending, restore);
+    finish_validation(endpoint_error == ESP_OK);
     worker(nullptr);
-    assert(rollback_count == 1);
+    assert(confirmed_count == 1 && rollback_count == 1);
     notification = 0;
     assert(start_validation(pending) == ESP_OK && pending);
     worker(nullptr);

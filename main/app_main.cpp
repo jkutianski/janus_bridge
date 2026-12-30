@@ -275,7 +275,7 @@ extern "C" void app_main()
     }
     bridge::led::set_matter_ready();
 
-    esp_err_t bridge_err = tuya_bridge_init(node, aggregator);
+    esp_err_t bridge_err = tuya_bridge_init(node, aggregator, ota_pending);
     if (bridge_err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize Tuya bridge: %d", bridge_err);
         bridge::ota::finish_validation(false);

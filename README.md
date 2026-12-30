@@ -319,11 +319,11 @@ marker are rejected. The marker is a compatibility check, **not a signature**:
 secure boot is disabled, so use only firmware from a trusted source and verify
 the HTTPS certificate. An authenticated administrator can install firmware.
 
-The new app is marked valid only after NVS, Matter, the Tuya bridge, the BOOT
-task, and HTTPS server initialize successfully. If initialization fails, times
-out, or the device resets before confirmation, the rollback-capable bootloader
-returns to a previous bootable app, provided a valid fallback exists. Without a
-valid fallback, USB recovery may be necessary. If the device hangs such that the watchdog
+The new app is marked valid only after NVS, Matter, the Tuya bridge, all saved
+Matter endpoints, the BOOT task, and HTTPS server initialize successfully. If
+initialization fails, times out, or the device resets before confirmation, the
+rollback-capable bootloader returns to a previous bootable app, provided a valid
+fallback exists. Without a valid fallback, USB recovery may be necessary. If the device hangs such that the watchdog
 task cannot run, a power cycle may be needed. This is a startup check, not a
 guarantee that every device or controller works. Rollback does not restore NVS
 changes made by newer firmware; keep configuration backups for incompatible
