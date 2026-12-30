@@ -6,7 +6,7 @@
 
 namespace bridge::led {
 
-enum class State : uint8_t { boot, uncommissioned, window, commissioning, ota, idle, tuya, matter, count };
+enum class State : uint8_t { boot, uncommissioned, window, commissioning, ota, idle, tuya, matter, web, count };
 enum class Effect : uint8_t { off, solid, blink, breathe };
 enum class Model : uint8_t { ws2812, sk6812 };
 enum class ColorOrder : uint8_t { rgb, grb, brg };
@@ -112,13 +112,14 @@ void set_updating(bool value);
 void indicate_activity(State state);
 
 inline State select_state(bool boot, bool uncommissioned, bool window, bool commissioning, bool ota,
-                          bool commissioned)
+                          bool commissioned, bool web_open)
 {
     if (ota) return State::ota;
     if (boot) return State::boot;
     if (commissioning) return State::commissioning;
     if (window) return State::window;
     if (uncommissioned) return State::uncommissioned;
+    if (web_open) return State::web;
     return commissioned ? State::idle : State::count;
 }
 

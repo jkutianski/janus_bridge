@@ -78,9 +78,19 @@ loaded, the screen stays on and the error is reported.
 The same page configures the status LED's color, brightness and
 effect separately for boot, uncommissioned, open commissioning window,
 commissioning with Matter fail-safe armed, OTA upload, idle, Tuya activity and
-Matter activity. OTA takes priority, followed by boot, active commissioning,
-open window, uncommissioned, activity and commissioned idle. The three new
-profiles default to off. Tuya send/receive and mapped Matter updates produce
+Matter activity, and web page open. OTA takes priority, followed by boot, active
+commissioning, open window, uncommissioned, web page open, activity and commissioned idle. New configurations
+default to idle off and Tuya/Matter activity solid at 2% brightness. Build-time
+defaults can be configured under **Bridge status LED > Default LED profiles**
+in the SDK Configuration editor; existing saved settings take precedence. The
+web-page profile defaults to red at 50% brightness with Blink; older saved
+profiles retain their values. An authenticated page sends heartbeats while
+open, including in the background. Closing it sends a best-effort notification;
+otherwise its indication expires after 150 seconds. Browser suspension or network
+interruptions can cause an open page's indication to expire. Set the profile to
+Off if revealing web-interface use via the LED is undesirable. Each session can
+track up to 16 open or recently closed pages.
+Tuya send/receive and mapped Matter updates produce
 approximately 30 ms indications; bursts of the same type can be coalesced.
 The activity profiles accept only Off or Solid; previously saved Blink or
 Breathe settings must be changed before saving.

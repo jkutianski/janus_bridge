@@ -72,13 +72,14 @@ int main()
         assert(maximum_pixels[i * 3] == 0x34 && maximum_pixels[i * 3 + 1] == 0x12 &&
                maximum_pixels[i * 3 + 2] == 0x56);
     }
-    assert(select_state(true, true, true, true, true, false) == State::ota);
-    assert(select_state(true, true, true, true, false, false) == State::boot);
-    assert(select_state(false, true, true, true, false, false) == State::commissioning);
-    assert(select_state(false, true, true, false, false, false) == State::window);
-    assert(select_state(false, true, false, false, false, false) == State::uncommissioned);
-    assert(select_state(false, false, false, false, false, false) == State::count);
-    assert(select_state(false, false, false, false, false, true) == State::idle);
+    assert(select_state(true, true, true, true, true, false, true) == State::ota);
+    assert(select_state(true, true, true, true, false, false, true) == State::boot);
+    assert(select_state(false, true, true, true, false, false, true) == State::commissioning);
+    assert(select_state(false, true, true, false, false, false, true) == State::window);
+    assert(select_state(false, true, false, false, false, false, true) == State::uncommissioned);
+    assert(select_state(false, false, false, false, false, false, false) == State::count);
+    assert(select_state(false, false, false, false, false, true, false) == State::idle);
+    assert(select_state(false, false, false, false, false, true, true) == State::web);
     assert(effect_level(Effect::blink, 0) == 100 && effect_level(Effect::blink, 500) == 0);
     assert(effect_level(Effect::breathe, 0) == 0 && effect_level(Effect::breathe, 1000) == 100);
     assert(activity_effect_level(Effect::solid, 29) == 100);
@@ -106,18 +107,62 @@ int main()
     assert(activity.select(1100001, activity_settings) == State::count);
     Settings settings{};
     assert(get_settings(settings) == ESP_ERR_INVALID_STATE);
-    assert(initialize_settings() == ESP_OK && stored["profiles_v2"].size() == 41);
+    assert(initialize_settings() == ESP_OK && stored["profiles_v3"].size() == 46);
     assert(get_settings(settings) == ESP_OK);
+    const Setting expected_defaults[] = {
+#ifdef STATUS_LED_TEST_CUSTOM_DEFAULTS
+        {0x123abc, 37, Effect::solid}, {0xfaff0c, 50, Effect::breathe},
+        {0x387bff, 50, Effect::blink}, {0x387bff, 50, Effect::breathe},
+        {0xfb1910, 50, Effect::off}, {0xffffff, 48, Effect::solid},
+        {0x135724, 7, Effect::solid}, {0x00ff00, 2, Effect::off},
+        {0xabcdef, 13, Effect::breathe},
+#else
+        {0x387bff, 50, Effect::breathe}, {0xfaff0c, 50, Effect::breathe},
+        {0x387bff, 50, Effect::blink}, {0x387bff, 50, Effect::breathe},
+        {0xfb1910, 50, Effect::breathe}, {0xffffff, 50, Effect::off},
+        {0x387bff, 2, Effect::solid}, {0x00ff00, 2, Effect::solid},
+        {0xff0000, 50, Effect::blink},
+#endif
+    };
+    for (unsigned i = 0; i < state_count; ++i) {
+        assert(settings.states[i].color == expected_defaults[i].color &&
+               settings.states[i].brightness == expected_defaults[i].brightness &&
+               settings.states[i].effect == expected_defaults[i].effect);
+    }
+    settings.states[static_cast<unsigned>(State::tuya)].effect = Effect::off;
+    settings.states[static_cast<unsigned>(State::matter)].effect = Effect::off;
+    settings.states[static_cast<unsigned>(State::web)] = {0x112233, 42, Effect::breathe};
     settings.states[2] = {0x123456, 77, Effect::blink};
     assert(set_settings(settings) == ESP_OK);
     settings.states[2] = {};
     assert(initialize_settings() == ESP_OK && get_settings(settings) == ESP_OK);
     assert(settings.states[2].color == 0x123456 && settings.states[2].brightness == 77 &&
            settings.states[2].effect == Effect::blink);
-    stored["profiles"] = std::vector<uint8_t>(stored["profiles_v2"].begin(),
-                                               stored["profiles_v2"].begin() + 26);
+    assert(settings.states[static_cast<unsigned>(State::tuya)].effect == Effect::off);
+    assert(settings.states[static_cast<unsigned>(State::matter)].effect == Effect::off);
+    assert(settings.states[static_cast<unsigned>(State::web)].color == 0x112233 &&
+           settings.states[static_cast<unsigned>(State::web)].brightness == 42 &&
+           settings.states[static_cast<unsigned>(State::web)].effect == Effect::breathe);
+    stored["profiles_v2"] = std::vector<uint8_t>(stored["profiles_v3"].begin(),
+                                                 stored["profiles_v3"].begin() + 41);
+    stored["profiles_v2"][0] = 2;
+    stored.erase("profiles_v3");
+    stored["profiles_v2"][0] = 4;
+    assert(initialize_settings() == ESP_ERR_INVALID_SIZE);
+    stored["profiles_v2"][0] = 2;
+    const auto old_profiles = stored["profiles_v2"];
+    assert(initialize_settings() == ESP_OK && get_settings(settings) == ESP_OK);
+    assert(settings.states[2].color == 0x123456 && settings.states[2].brightness == 77);
+    assert(settings.states[static_cast<unsigned>(State::web)].color == expected_defaults[8].color &&
+           settings.states[static_cast<unsigned>(State::web)].brightness == expected_defaults[8].brightness &&
+           settings.states[static_cast<unsigned>(State::web)].effect == expected_defaults[8].effect);
+    assert(set_settings(settings) == ESP_OK);
+    assert(stored["profiles_v2"] == old_profiles);
+    stored["profiles"] = std::vector<uint8_t>(stored["profiles_v3"].begin(),
+                                               stored["profiles_v3"].begin() + 26);
     stored["profiles"][0] = 1;
     stored.erase("profiles_v2");
+    stored.erase("profiles_v3");
     assert(initialize_settings() == ESP_OK && get_settings(settings) == ESP_OK);
     assert(settings.states[2].color == 0x123456 && settings.states[2].brightness == 77);
     assert(settings.states[static_cast<unsigned>(State::idle)].effect == Effect::off);
@@ -138,9 +183,9 @@ int main()
         }
         settings.states[index].effect = saved;
     }
-    stored["profiles_v2"][1 + static_cast<unsigned>(State::tuya) * 5 + 4] =
+    stored["profiles_v3"][1 + static_cast<unsigned>(State::tuya) * 5 + 4] =
         static_cast<uint8_t>(Effect::blink);
-    stored["profiles_v2"][1 + static_cast<unsigned>(State::matter) * 5 + 4] =
+    stored["profiles_v3"][1 + static_cast<unsigned>(State::matter) * 5 + 4] =
         static_cast<uint8_t>(Effect::breathe);
     assert(initialize_settings() == ESP_OK && get_settings(settings) == ESP_OK);
     assert(settings.states[static_cast<unsigned>(State::tuya)].effect == Effect::blink);
@@ -156,10 +201,10 @@ int main()
     assert(set_settings(settings) == ESP_FAIL);
     assert(get_settings(settings) == ESP_OK && settings.states[2].brightness == 77);
     commit_error = ESP_OK;
-    stored["profiles_v2"][0] = 3;
+    stored["profiles_v3"][0] = 4;
     assert(initialize_settings() == ESP_ERR_INVALID_SIZE);
     assert(get_settings(settings) == ESP_ERR_INVALID_STATE);
-    stored.erase("profiles_v2");
+    stored.erase("profiles_v3");
     stored["profiles"][0] = 2;
     assert(initialize_settings() == ESP_ERR_INVALID_SIZE);
 }

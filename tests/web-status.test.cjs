@@ -8,6 +8,7 @@ const categoryMappings = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "
 
 function loadApp(documentOverrides = {}) {
   const element = { addEventListener() {}, classList: { add() {}, remove() {} } };
+  const pageEvents = {};
   const context = vm.createContext({
     document: {
       querySelectorAll: () => [],
@@ -15,14 +16,39 @@ function loadApp(documentOverrides = {}) {
       addEventListener() {},
       ...documentOverrides
     },
-    window: { setTimeout() {} },
+    window: { setTimeout() {}, addEventListener: (name, callback) => { pageEvents[name] = callback; } },
     TextEncoder,
     fetch: () => new Promise(() => {}),
     console
   });
+  context.pageEvents = pageEvents;
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8"), context);
   return context;
 }
+
+test("page presence uses separate ordered heartbeats and a close notification", () => {
+  const context = loadApp();
+  const requests = [];
+  let interval;
+  context.window.crypto = { randomUUID: () => "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" };
+  context.window.setInterval = callback => { interval = callback; return 1; };
+  context.window.clearInterval = () => {};
+  context.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return { ok: true };
+  };
+  context.pageEvents.pageshow();
+  interval();
+  context.pageEvents.pagehide();
+  context.pageEvents.pageshow();
+  const bodies = requests.map(request => JSON.parse(request.options.body));
+  assert.deepEqual(bodies.map(body => [body.open, body.sequence]),
+    [[true, 1], [true, 2], [false, 3], [true, 4]]);
+  assert.ok(bodies.every(body => body.id === "a".repeat(32)));
+  assert.equal(requests[2].options.keepalive, true);
+  assert.ok(requests.every(request => request.url === "/api/auth/presence" &&
+    request.options.headers["X-Bridge-Request"] === "1"));
+});
 
 test("authenticated API requests include the CSRF header and redirect on expiration", async () => {
   const context = loadApp();
@@ -829,27 +855,29 @@ test("settings renders LED controls without a fixed model or GPIO label", () => 
   assert.match(page.innerHTML, /<legend>Idle<\/legend>/);
   assert.match(page.innerHTML, /<legend>Tuya send \/ receive<\/legend>/);
   assert.match(page.innerHTML, /<legend>Matter send \/ receive<\/legend>/);
+  assert.match(page.innerHTML, /<legend>Web page open<\/legend>/);
   const fields = [...page.innerHTML.matchAll(/<fieldset class="led-state">([\s\S]*?)<\/fieldset>/g)]
     .map(match => match[1]);
   assert.match(fields[5], /Blink/);
-  for (const field of fields.slice(6)) {
+  for (const field of fields.slice(6, 8)) {
     assert.match(field, /Off/);
     assert.match(field, /Solid/);
     assert.doesNotMatch(field, /Blink|Breathe/);
   }
+  assert.match(fields[8], /Blink/);
   assert.doesNotMatch(page.innerHTML, /WS2812|GPIO(?:38|48)/);
 });
 
-test("LED settings load and save eight independent profiles", async () => {
+test("LED settings load and save nine independent profiles", async () => {
   const elements = { "led-status": {}, "led-reload": {}, "led-save": {} };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     elements[`led-color-${i}`] = {};
     elements[`led-brightness-${i}`] = {};
     elements[`led-effect-${i}`] = {};
   }
   const context = loadApp({ getElementById: id => elements[id] || { addEventListener() {} } });
-  const states = Array.from({ length: 8 }, (_, i) => ({
-    color: i * 0x112233, brightness: 20 + i, effect: i < 6 ? i % 4 : i % 2
+  const states = Array.from({ length: 9 }, (_, i) => ({
+    color: i * 0x112233, brightness: 20 + i, effect: i < 6 || i === 8 ? i % 4 : i % 2
   }));
   const requests = [];
   context.fetch = async (url, options) => {
@@ -863,14 +891,16 @@ test("LED settings load and save eight independent profiles", async () => {
   elements["led-brightness-2"].value = "99";
   elements["led-color-6"].value = "#123456";
   elements["led-effect-7"].value = "1";
+  elements["led-effect-8"].value = "2";
   await vm.runInContext("saveLedSettings({ preventDefault() {} })", context);
   const sent = JSON.parse(requests[1].options.body);
   assert.equal(requests[1].url, "/api/led");
   assert.equal(requests[1].options.headers["X-Bridge-Request"], "1");
-  assert.equal(sent.states.length, 8);
+  assert.equal(sent.states.length, 9);
   assert.deepEqual(sent.states[2], { color: 0xabcdef, brightness: 99, effect: 2 });
   assert.deepEqual(sent.states[6], { color: 0x123456, brightness: 26, effect: 0 });
   assert.deepEqual(sent.states[7], { color: 7 * 0x112233, brightness: 27, effect: 1 });
+  assert.deepEqual(sent.states[8], { color: 8 * 0x112233, brightness: 28, effect: 2 });
   assert.match(elements["led-status"].textContent, /saved/);
   elements["led-brightness-2"].value = "";
   await vm.runInContext("saveLedSettings({ preventDefault() {} })", context);
@@ -880,13 +910,13 @@ test("LED settings load and save eight independent profiles", async () => {
 
 test("legacy activity effects remain visible but must be changed before saving", async () => {
   const elements = { "led-status": {}, "led-reload": {}, "led-save": {} };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     elements[`led-color-${i}`] = {};
     elements[`led-brightness-${i}`] = {};
     elements[`led-effect-${i}`] = {};
   }
   const context = loadApp({ getElementById: id => elements[id] || { addEventListener() {} } });
-  const states = Array.from({ length: 8 }, () => ({ color: 0, brightness: 30, effect: 0 }));
+  const states = Array.from({ length: 9 }, () => ({ color: 0, brightness: 30, effect: 0 }));
   states[6].effect = 2;
   states[7].effect = 3;
   let posts = 0;
@@ -916,7 +946,7 @@ test("legacy activity effects remain visible but must be changed before saving",
 
 test("LED settings report invalid data and controller failure", async () => {
   const elements = { "led-status": {}, "led-reload": {} };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     elements[`led-color-${i}`] = {};
     elements[`led-brightness-${i}`] = {};
     elements[`led-effect-${i}`] = {};
@@ -927,7 +957,7 @@ test("LED settings report invalid data and controller failure", async () => {
   assert.match(elements["led-status"].textContent, /Unable to load/);
   assert.equal(elements["led-reload"].disabled, false);
   context.fetch = async () => ({ ok: true, json: async () => ({
-    available: false, states: Array.from({ length: 8 }, () => ({ color: 0, brightness: 0, effect: 0 }))
+    available: false, states: Array.from({ length: 9 }, () => ({ color: 0, brightness: 0, effect: 0 }))
   }) });
   await vm.runInContext("loadLedSettings()", context);
   assert.match(elements["led-status"].textContent, /controller unavailable/);

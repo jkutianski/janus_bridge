@@ -56,6 +56,39 @@ async function apiFetch(url, options = {}) {
   return response;
 }
 
+let presenceId = null;
+let presenceSequence = 0;
+let presenceTimer = null;
+
+async function updatePagePresence(open, keepalive = false) {
+  if (!presenceId) return;
+  try {
+    const response = await apiFetch("/api/auth/presence", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: presenceId, open, sequence: ++presenceSequence }),
+      keepalive
+    });
+    if (!response.ok) throw new Error(`Presence request failed (${response.status})`);
+  } catch (error) {
+    console.warn("Unable to update web page presence", error);
+  }
+}
+
+function startPagePresence() {
+  if (!presenceId) presenceId = window.crypto.randomUUID().replaceAll("-", "");
+  if (presenceTimer !== null) window.clearInterval(presenceTimer);
+  updatePagePresence(true);
+  presenceTimer = window.setInterval(() => updatePagePresence(true), 20000);
+}
+
+window.addEventListener("pageshow", startPagePresence);
+window.addEventListener("pagehide", () => {
+  if (presenceTimer !== null) window.clearInterval(presenceTimer);
+  presenceTimer = null;
+  updatePagePresence(false, true);
+});
+
 function updateSystemStatus(status) {
   systemStatus = status;
   const version = status?.firmwareVersion;
@@ -1599,12 +1632,13 @@ async function saveDisplaySettings(event) {
 
 const ledStates = ["Booting", "Not commissioned", "Commissioning window open",
   "Commissioning active", "Firmware update (OTA)", "Idle",
-  "Tuya send / receive", "Matter send / receive"];
+  "Tuya send / receive", "Matter send / receive", "Web page open"];
 const ledActivityStart = 6;
+const ledActivityEnd = 8;
 
 function ledEffectOptions(index, currentEffect = 0) {
   const basic = '<option value="0">Off</option><option value="1">Solid</option>';
-  if (index < ledActivityStart) {
+  if (index < ledActivityStart || index >= ledActivityEnd) {
     return basic + '<option value="2">Blink</option><option value="3">Breathe</option>';
   }
   if (currentEffect === 2 || currentEffect === 3) {
@@ -1644,7 +1678,7 @@ async function loadLedSettings() {
     ledFormDisabled(false);
     status.textContent = data.available ? "LED settings loaded." :
       "LED controller unavailable. Settings can be saved, but check bridge logs.";
-    if (data.states.slice(ledActivityStart).some(s => s.effect > 1)) {
+    if (data.states.slice(ledActivityStart, ledActivityEnd).some(s => s.effect > 1)) {
       status.textContent += " Choose Off or Solid for each activity profile before saving.";
     }
   } catch (error) {
@@ -1662,7 +1696,7 @@ async function saveLedSettings(event) {
     brightness: Number.parseFloat(document.getElementById(`led-brightness-${i}`).value),
     effect: Number.parseInt(document.getElementById(`led-effect-${i}`).value, 10)
   }));
-  if (states.slice(ledActivityStart).some(s => !Number.isInteger(s.effect) || s.effect < 0 || s.effect > 1)) {
+  if (states.slice(ledActivityStart, ledActivityEnd).some(s => !Number.isInteger(s.effect) || s.effect < 0 || s.effect > 1)) {
     status.textContent = "Choose Off or Solid for each activity profile before saving.";
     return;
   }

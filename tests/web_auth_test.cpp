@@ -223,6 +223,70 @@ int main()
     auto duplicate_cookie = authenticated(original_cookie + "; " + original_cookie);
     assert(!authorize(&duplicate_cookie));
 
+    const std::string first_id(32, 'a');
+    const std::string second_id(32, 'b');
+    auto presence_request = [&](const std::string &cookie, const std::string &id, bool open, unsigned sequence) {
+        auto request = post("/api/auth/presence", "{\"id\":\"" + id + "\",\"open\":" +
+                            (open ? "true" : "false") + ",\"sequence\":" +
+                            std::to_string(sequence) + "}");
+        request.headers["Cookie"] = cookie;
+        return request;
+    };
+    assert(!page_open());
+    auto unauthenticated_page = presence_request("", first_id, true, 1);
+    presence(&unauthenticated_page);
+    check_status(unauthenticated_page, "401 Unauthorized");
+    assert(!page_open());
+    auto invalid_page = presence_request(original_cookie, "invalid", true, 1);
+    presence(&invalid_page);
+    check_status(invalid_page, "400 Bad Request");
+    auto missing_csrf = presence_request(original_cookie, first_id, true, 1);
+    missing_csrf.headers.erase("X-Bridge-Request");
+    presence(&missing_csrf);
+    check_status(missing_csrf, "400 Bad Request");
+    assert(!page_open());
+    auto first_page = presence_request(original_cookie, first_id, true, 1);
+    assert(authorize(&first_page));
+    presence(&first_page);
+    check_status(first_page, "200 OK");
+    assert(page_open());
+    auto second_page = presence_request(original_cookie, second_id, true, 1);
+    presence(&second_page);
+    assert(page_open());
+    auto close_first = presence_request(original_cookie, first_id, false, 2);
+    presence(&close_first);
+    assert(page_open());
+    auto close_second = presence_request(original_cookie, second_id, false, 2);
+    presence(&close_second);
+    assert(!page_open());
+    auto stale_open = presence_request(original_cookie, first_id, true, 1);
+    presence(&stale_open);
+    assert(!page_open());
+    auto reopen = presence_request(original_cookie, first_id, true, 3);
+    presence(&reopen);
+    assert(page_open());
+    now_us += 150LL * 1000000;
+    assert(!page_open());
+    auto renewed = presence_request(original_cookie, first_id, true, 4);
+    presence(&renewed);
+    assert(page_open());
+    auto another_login = post("/api/auth/login", login_body());
+    login(&another_login);
+    const auto another_cookie = cookie_of(another_login);
+    auto another_page = presence_request(another_cookie, first_id, true, 1);
+    presence(&another_page);
+    for (char digit : std::string("0123456789bcdef")) {
+        auto extra_page = presence_request(another_cookie, std::string(32, digit), true, 1);
+        presence(&extra_page);
+        check_status(extra_page, "200 OK");
+    }
+    auto overflow_page = presence_request(another_cookie, std::string(31, 'a') + "b", true, 1);
+    presence(&overflow_page);
+    check_status(overflow_page, "503 Service Unavailable");
+    auto another_logout = authenticated(another_cookie, HTTP_POST);
+    logout(&another_logout);
+    assert(page_open());
+
     begin_setup();
     assert(setup_code(code));
     const auto old_record = stored;
@@ -232,11 +296,13 @@ int main()
     check_status(failed_save, "500 Internal Server Error");
     assert(stored == old_record);
     assert(authorize(&protected_request));
+    assert(page_open());
     fail_commit = false;
     auto recover = post("/api/auth/setup", setup_body(code, "example-password-2"));
     setup(&recover);
     check_status(recover, "200 OK");
     assert(!authorize(&protected_request));
+    assert(!page_open());
     auto old_login = post("/api/auth/login", login_body());
     login(&old_login);
     check_status(old_login, "401 Unauthorized");
@@ -246,16 +312,24 @@ int main()
     const std::string new_cookie = cookie_of(new_login);
     auto active = authenticated(new_cookie, HTTP_POST);
     assert(authorize(&active));
+    auto active_page = presence_request(new_cookie, first_id, true, 1);
+    presence(&active_page);
+    assert(page_open());
     logout(&active);
     assert(!authorize(&active));
+    assert(!page_open());
 
     assert(initialize() == ESP_OK);
     auto persisted_login = post("/api/auth/login", login_body("example-password-2"));
     login(&persisted_login);
     check_status(persisted_login, "200 OK");
     auto expiring = authenticated(cookie_of(persisted_login));
+    auto expiring_page = presence_request(cookie_of(persisted_login), first_id, true, 1);
+    presence(&expiring_page);
+    assert(page_open());
     now_us += 12LL * 60 * 60 * 1000000;
     assert(!authorize(&expiring));
+    assert(!page_open());
 
     begin_setup();
     assert(setup_code(code));

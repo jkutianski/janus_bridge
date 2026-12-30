@@ -3,32 +3,55 @@
 #include <mutex>
 #include <esp_log.h>
 #include <nvs.h>
+#include <sdkconfig.h>
 
 namespace bridge::led {
 namespace {
 constexpr char kTag[] = "led-settings";
 constexpr unsigned kBaseCount = static_cast<unsigned>(State::idle);
 constexpr size_t kBaseSize = 1 + kBaseCount * 5;
+constexpr unsigned kV2Count = static_cast<unsigned>(State::web);
+constexpr size_t kV2Size = 1 + kV2Count * 5;
 constexpr size_t kSize = 1 + state_count * 5;
 std::mutex settings_mutex;
 Settings current{};
 bool loaded = false;
 
+static_assert(static_cast<unsigned>(Effect::off) == 0 &&
+              static_cast<unsigned>(Effect::solid) == 1 &&
+              static_cast<unsigned>(Effect::blink) == 2 &&
+              static_cast<unsigned>(Effect::breathe) == 3);
+
+constexpr Setting configured_setting(uint32_t color, uint8_t brightness, int effect)
+{
+    return {color, brightness, static_cast<Effect>(effect)};
+}
+
 Settings defaults()
 {
-    return {{{0x0080ff, 30, Effect::breathe},
-             {0xffa000, 30, Effect::blink},
-             {0x0080ff, 30, Effect::blink},
-             {0x8000ff, 30, Effect::breathe},
-             {0xffa000, 30, Effect::breathe},
-             {0x00ff00, 30, Effect::off},
-             {0x0080ff, 30, Effect::off},
-             {0x8000ff, 30, Effect::off}}};
+    return {{{configured_setting(CONFIG_BRIDGE_LED_BOOT_COLOR, CONFIG_BRIDGE_LED_BOOT_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_BOOT_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_UNCOMMISSIONED_COLOR, CONFIG_BRIDGE_LED_UNCOMMISSIONED_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_UNCOMMISSIONED_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_WINDOW_COLOR, CONFIG_BRIDGE_LED_WINDOW_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_WINDOW_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_COMMISSIONING_COLOR, CONFIG_BRIDGE_LED_COMMISSIONING_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_COMMISSIONING_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_OTA_COLOR, CONFIG_BRIDGE_LED_OTA_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_OTA_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_IDLE_COLOR, CONFIG_BRIDGE_LED_IDLE_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_IDLE_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_TUYA_COLOR, CONFIG_BRIDGE_LED_TUYA_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_TUYA_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_MATTER_COLOR, CONFIG_BRIDGE_LED_MATTER_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_MATTER_EFFECT_VALUE)},
+             {configured_setting(CONFIG_BRIDGE_LED_WEB_COLOR, CONFIG_BRIDGE_LED_WEB_BRIGHTNESS,
+                                  CONFIG_BRIDGE_LED_WEB_EFFECT_VALUE)}}};
 }
 
 void encode(const Settings &settings, uint8_t *data)
 {
-    data[0] = 2;
+    data[0] = 3;
     for (unsigned i = 0; i < state_count; ++i) {
         const auto &s = settings.states[i];
         const unsigned p = 1 + i * 5;
@@ -54,7 +77,7 @@ esp_err_t save(nvs_handle_t handle, const Settings &settings)
 {
     uint8_t data[kSize]{};
     encode(settings, data);
-    esp_err_t err = nvs_set_blob(handle, "profiles_v2", data, sizeof(data));
+    esp_err_t err = nvs_set_blob(handle, "profiles_v3", data, sizeof(data));
     if (err == ESP_OK) err = nvs_commit(handle);
     return err;
 }
@@ -91,7 +114,19 @@ esp_err_t initialize_settings()
     uint8_t data[kSize]{};
     size_t size = sizeof(data);
     Settings settings = defaults();
-    err = nvs_get_blob(handle, "profiles_v2", data, &size);
+    err = nvs_get_blob(handle, "profiles_v3", data, &size);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        uint8_t previous[kV2Size]{};
+        size = sizeof(previous);
+        err = nvs_get_blob(handle, "profiles_v2", previous, &size);
+        if (err == ESP_OK) {
+            if (size != sizeof(previous) || previous[0] != 2) err = ESP_ERR_INVALID_SIZE;
+            else decode(settings, 0, kV2Count, previous);
+        }
+    } else if (err == ESP_OK) {
+        if (size != sizeof(data) || data[0] != 3) err = ESP_ERR_INVALID_SIZE;
+        else decode(settings, 0, state_count, data);
+    }
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         uint8_t base[kBaseSize]{};
         size = sizeof(base);
@@ -100,11 +135,13 @@ esp_err_t initialize_settings()
             err = save(handle, settings);
         } else if (err == ESP_OK) {
             if (size != sizeof(base) || base[0] != 1) err = ESP_ERR_INVALID_SIZE;
-            else decode(settings, 0, kBaseCount, base);
+            else {
+                decode(settings, 0, kBaseCount, base);
+                settings.states[static_cast<unsigned>(State::idle)].effect = Effect::off;
+                settings.states[static_cast<unsigned>(State::tuya)].effect = Effect::off;
+                settings.states[static_cast<unsigned>(State::matter)].effect = Effect::off;
+            }
         }
-    } else if (err == ESP_OK) {
-        if (size != sizeof(data) || data[0] != 2) err = ESP_ERR_INVALID_SIZE;
-        else decode(settings, 0, state_count, data);
     }
     if (err == ESP_OK && !valid(settings)) err = ESP_ERR_INVALID_ARG;
     nvs_close(handle);

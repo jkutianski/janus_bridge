@@ -77,4 +77,257 @@ menu "Bridge status LED"
         config BRIDGE_LED_COLOR_ORDER_BRG
             bool "BRG"
     endchoice
+
+    menu "Default LED profiles"
+        comment "Saved LED settings take precedence over these defaults"
+
+        menu "Booting"
+            config BRIDGE_LED_BOOT_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0x387bff
+            config BRIDGE_LED_BOOT_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_BOOT_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_BOOT_EFFECT_BREATHE
+                config BRIDGE_LED_BOOT_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_BOOT_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_BOOT_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_BOOT_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_BOOT_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_BOOT_EFFECT_OFF
+                default 1 if BRIDGE_LED_BOOT_EFFECT_SOLID
+                default 2 if BRIDGE_LED_BOOT_EFFECT_BLINK
+                default 3 if BRIDGE_LED_BOOT_EFFECT_BREATHE
+        endmenu
+
+        menu "Not commissioned"
+            config BRIDGE_LED_UNCOMMISSIONED_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0xfaff0c
+            config BRIDGE_LED_UNCOMMISSIONED_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_UNCOMMISSIONED_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_UNCOMMISSIONED_EFFECT_BREATHE
+                config BRIDGE_LED_UNCOMMISSIONED_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_UNCOMMISSIONED_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_UNCOMMISSIONED_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_UNCOMMISSIONED_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_UNCOMMISSIONED_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_UNCOMMISSIONED_EFFECT_OFF
+                default 1 if BRIDGE_LED_UNCOMMISSIONED_EFFECT_SOLID
+                default 2 if BRIDGE_LED_UNCOMMISSIONED_EFFECT_BLINK
+                default 3 if BRIDGE_LED_UNCOMMISSIONED_EFFECT_BREATHE
+        endmenu
+
+        menu "Commissioning window open"
+            config BRIDGE_LED_WINDOW_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0x387bff
+            config BRIDGE_LED_WINDOW_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_WINDOW_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_WINDOW_EFFECT_BLINK
+                config BRIDGE_LED_WINDOW_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_WINDOW_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_WINDOW_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_WINDOW_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_WINDOW_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_WINDOW_EFFECT_OFF
+                default 1 if BRIDGE_LED_WINDOW_EFFECT_SOLID
+                default 2 if BRIDGE_LED_WINDOW_EFFECT_BLINK
+                default 3 if BRIDGE_LED_WINDOW_EFFECT_BREATHE
+        endmenu
+
+        menu "Commissioning active"
+            config BRIDGE_LED_COMMISSIONING_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0x387bff
+            config BRIDGE_LED_COMMISSIONING_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_COMMISSIONING_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_COMMISSIONING_EFFECT_BREATHE
+                config BRIDGE_LED_COMMISSIONING_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_COMMISSIONING_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_COMMISSIONING_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_COMMISSIONING_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_COMMISSIONING_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_COMMISSIONING_EFFECT_OFF
+                default 1 if BRIDGE_LED_COMMISSIONING_EFFECT_SOLID
+                default 2 if BRIDGE_LED_COMMISSIONING_EFFECT_BLINK
+                default 3 if BRIDGE_LED_COMMISSIONING_EFFECT_BREATHE
+        endmenu
+
+        menu "Firmware update (OTA)"
+            config BRIDGE_LED_OTA_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0xfb1910
+            config BRIDGE_LED_OTA_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_OTA_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_OTA_EFFECT_BREATHE
+                config BRIDGE_LED_OTA_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_OTA_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_OTA_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_OTA_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_OTA_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_OTA_EFFECT_OFF
+                default 1 if BRIDGE_LED_OTA_EFFECT_SOLID
+                default 2 if BRIDGE_LED_OTA_EFFECT_BLINK
+                default 3 if BRIDGE_LED_OTA_EFFECT_BREATHE
+        endmenu
+
+        menu "Idle"
+            config BRIDGE_LED_IDLE_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0xffffff
+            config BRIDGE_LED_IDLE_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_IDLE_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_IDLE_EFFECT_OFF
+                config BRIDGE_LED_IDLE_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_IDLE_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_IDLE_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_IDLE_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_IDLE_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_IDLE_EFFECT_OFF
+                default 1 if BRIDGE_LED_IDLE_EFFECT_SOLID
+                default 2 if BRIDGE_LED_IDLE_EFFECT_BLINK
+                default 3 if BRIDGE_LED_IDLE_EFFECT_BREATHE
+        endmenu
+
+        menu "Tuya send / receive"
+            config BRIDGE_LED_TUYA_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0x387bff
+            config BRIDGE_LED_TUYA_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 2
+            choice BRIDGE_LED_TUYA_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_TUYA_EFFECT_SOLID
+                config BRIDGE_LED_TUYA_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_TUYA_EFFECT_SOLID
+                    bool "Solid"
+            endchoice
+            config BRIDGE_LED_TUYA_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_TUYA_EFFECT_OFF
+                default 1 if BRIDGE_LED_TUYA_EFFECT_SOLID
+        endmenu
+
+        menu "Matter send / receive"
+            config BRIDGE_LED_MATTER_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0x00ff00
+            config BRIDGE_LED_MATTER_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 2
+            choice BRIDGE_LED_MATTER_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_MATTER_EFFECT_SOLID
+                config BRIDGE_LED_MATTER_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_MATTER_EFFECT_SOLID
+                    bool "Solid"
+            endchoice
+            config BRIDGE_LED_MATTER_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_MATTER_EFFECT_OFF
+                default 1 if BRIDGE_LED_MATTER_EFFECT_SOLID
+        endmenu
+
+        menu "Web page open"
+            config BRIDGE_LED_WEB_COLOR
+                hex "Color (0xRRGGBB)"
+                range 0x000000 0xffffff
+                default 0xff0000
+            config BRIDGE_LED_WEB_BRIGHTNESS
+                int "Brightness (%)"
+                range 0 100
+                default 50
+            choice BRIDGE_LED_WEB_EFFECT
+                prompt "Effect"
+                default BRIDGE_LED_WEB_EFFECT_BLINK
+                config BRIDGE_LED_WEB_EFFECT_OFF
+                    bool "Off"
+                config BRIDGE_LED_WEB_EFFECT_SOLID
+                    bool "Solid"
+                config BRIDGE_LED_WEB_EFFECT_BLINK
+                    bool "Blink"
+                config BRIDGE_LED_WEB_EFFECT_BREATHE
+                    bool "Breathe"
+            endchoice
+            config BRIDGE_LED_WEB_EFFECT_VALUE
+                int
+                default 0 if BRIDGE_LED_WEB_EFFECT_OFF
+                default 1 if BRIDGE_LED_WEB_EFFECT_SOLID
+                default 2 if BRIDGE_LED_WEB_EFFECT_BLINK
+                default 3 if BRIDGE_LED_WEB_EFFECT_BREATHE
+        endmenu
+    endmenu
 endmenu

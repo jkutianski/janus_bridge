@@ -9,6 +9,8 @@ esp_err_t initialize();
 void begin_setup();
 bool setup_code(char (&code)[9]);
 bool authorize(httpd_req_t *request);
+bool page_open();
+esp_err_t presence(httpd_req_t *request);
 esp_err_t page(httpd_req_t *request);
 esp_err_t recovery_page(httpd_req_t *request);
 esp_err_t script(httpd_req_t *request);

@@ -751,14 +751,40 @@ ensure the power supply and wiring are rated for the connected LEDs. In an
 existing configuration, use **Bridge status LED** in `idf.py menuconfig`, then
 rebuild and install the firmware. The GPIO option accepts 0–48; verify the selected GPIO
 supports output and is not used by flash, PSRAM, the OLED, BOOT or other
-hardware. SK6812 RGBW is not supported. Settings has independent color and
+hardware. SK6812 RGBW is not supported. In the SDK Configuration editor or
+`idf.py menuconfig`, **Bridge status LED > Default LED profiles** configures
+each state's color (`0xRRGGBB`), brightness, and effect for new installations.
+Rebuild after changing these options. Settings has independent color and
 brightness (0-100%) for
 each state. Booting, uncommissioned, commissioning window open, active
-commissioning, OTA update and idle support off, solid, blink and breathe;
+commissioning, OTA update, idle and web page open support off, solid, blink and breathe;
 Tuya and Matter activity support only off and solid. Active commissioning is indicated while
 the Matter fail-safe is armed; this can also include other fail-safe operations.
 Priority is OTA, boot, active commissioning, open window, uncommissioned,
-activity and commissioned idle. Idle and both activity profiles default to off.
+web page open, activity and commissioned idle. The initial build defaults are:
+
+| State | Color | Brightness | Effect |
+| --- | --- | --- | --- |
+| Booting | `#387BFF` | 50% | Breathe |
+| Not commissioned | `#FAFF0C` | 50% | Breathe |
+| Commissioning window open | `#387BFF` | 50% | Blink |
+| Commissioning active | `#387BFF` | 50% | Breathe |
+| Firmware update (OTA) | `#FB1910` | 50% | Breathe |
+| Idle | `#FFFFFF` | 50% | Off |
+| Tuya send / receive | `#387BFF` | 2% | Solid |
+| Matter send / receive | `#00FF00` | 2% | Solid |
+| Web page open | `#FF0000` | 50% | Blink |
+
+Settings already saved in NVS take precedence over build defaults, including
+after a firmware update. Existing installations get the configured web-page
+default until the new profile is saved. Change settings in the web interface.
+The web indication is active while at least one authenticated bridge page is
+open, including background tabs. A closing page sends a best-effort notification;
+if it is not delivered, the indication expires after 150 seconds without a
+heartbeat. Browser suspension or a network interruption can also cause it to
+expire while a page is open. Each session can track up to 16 pages, including
+recently closed pages until their tracking records expire. The LED reveals that the web interface is in use;
+set this profile to Off if that is undesirable.
 Activity indications last approximately 30 ms and repeated events can be
 coalesced; disabled activity profiles do not interrupt idle. Tuya activity covers
 sent frames and successfully decoded received frames, including session and
@@ -771,14 +797,15 @@ unavailable. The LED starts after NVS initialization and cannot indicate USB
 flashing or bootloader execution. OTA indication covers upload and validation
 until restart; the boot indication then takes over.
 
-The LED API represents `states` as eight objects in the order listed above,
+The LED API represents `states` as nine objects in the order listed above,
 each with integer `color` (0xRRGGBB), `brightness` (0-100), and `effect`
 (0 off, 1 solid, 2 blink, 3 breathe). GET also returns boolean `available`.
-POST replaces all eight settings together. Existing five-profile settings are
-loaded with the three new profiles off. After saving, the new firmware stores
-the complete configuration separately; older firmware uses the earlier saved
-five-profile snapshot, if present, or its defaults. The two versions do not
-merge settings changed while the other version was running.
+POST replaces all nine settings together. Existing eight-profile settings are
+preserved and receive the configured web-page default. Existing five-profile
+settings are loaded with idle and both activity profiles off. After saving, the
+new firmware stores the complete configuration separately; older firmware uses
+its earlier saved snapshot, if present, or its defaults. The versions do not
+merge settings changed while another version was running.
 Previously saved blink or breathe activity effects continue to load, but must be
 changed to off or solid before LED settings can be saved.
 

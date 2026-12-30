@@ -51,7 +51,7 @@ extern const uint8_t qrcode_min_js_end[] asm("_binary_qrcode_min_js_end");
 namespace {
 
 constexpr char kTag[] = "tuya-web";
-constexpr size_t kMaxUriHandlers = 36;
+constexpr size_t kMaxUriHandlers = 37;
 constexpr size_t kLiveLogLines = 64;
 constexpr size_t kLiveLogLineSize = 512;
 
@@ -1274,6 +1274,7 @@ esp_err_t tuya_web_server_start(void)
         {"/api/reconnect-policy", HTTP_GET, reconnect_policy_get_handler, nullptr},
         {"/api/reconnect-policy", HTTP_POST, reconnect_policy_post_handler, nullptr},
         {"/api/auth/logout", HTTP_POST, bridge::web_auth::logout, nullptr},
+        {"/api/auth/presence", HTTP_POST, bridge::web_auth::presence, nullptr},
         {"/api/ota", HTTP_GET, bridge::ota::status, nullptr},
         {"/api/ota", HTTP_POST, bridge::ota::upload, nullptr},
     };

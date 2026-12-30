@@ -44,6 +44,7 @@ constexpr char kNamespace[] = "web_auth";
 constexpr char kCookieName[] = "__Host-bridge=";
 constexpr int64_t kSetupUs = 120LL * 1000000;
 constexpr int64_t kSessionUs = 12LL * 60 * 60 * 1000000;
+constexpr int64_t kPageLeaseUs = 150LL * 1000000;
 constexpr int64_t kFailureWindowUs = 60LL * 1000000;
 constexpr unsigned kIterations = 100000;
 constexpr unsigned kMaxFailures = 5;
@@ -58,6 +59,13 @@ struct Record {
 struct Session {
     char token[65]{};
     int64_t expires = 0;
+    struct Page {
+        char id[33]{};
+        int64_t expires = 0;
+        uint32_t sequence = 0;
+        bool open = false;
+    };
+    std::array<Page, 16> pages{};
 };
 
 std::mutex mutex;
@@ -247,6 +255,7 @@ esp_err_t issue_session(httpd_req_t *request)
         for (auto &session : sessions) {
             if (session.expires < slot->expires) slot = &session;
         }
+        mbedtls_platform_zeroize(slot, sizeof(*slot));
         std::memcpy(slot->token, token, sizeof(token));
         slot->expires = esp_timer_get_time() + kSessionUs;
     }
@@ -347,6 +356,79 @@ bool authorize(httpd_req_t *request)
         return false;
     }
     return true;
+}
+
+bool page_open()
+{
+    const int64_t now = esp_timer_get_time();
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto &session : sessions) {
+        if (session.expires <= now) continue;
+        for (const auto &page : session.pages) {
+            if (page.open && page.expires > now) return true;
+        }
+    }
+    return false;
+}
+
+esp_err_t presence(httpd_req_t *request)
+{
+    Body body;
+    if (!read_body(request, body)) {
+        return error(request, "400 Bad Request", "{\"error\":\"invalid_request\"}");
+    }
+    const char *id = field(body.json, "id");
+    const cJSON *open = cJSON_GetObjectItemCaseSensitive(body.json, "open");
+    const cJSON *sequence = cJSON_GetObjectItemCaseSensitive(body.json, "sequence");
+    if (!id || std::strlen(id) != 32 || !cJSON_IsBool(open) ||
+        !cJSON_IsNumber(sequence) || sequence->valuedouble < 1 ||
+        sequence->valuedouble > 2147483647 || sequence->valuedouble != sequence->valueint) {
+        return error(request, "400 Bad Request", "{\"error\":\"invalid_request\"}");
+    }
+    for (const char *p = id; *p; ++p) {
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'))) {
+            return error(request, "400 Bad Request", "{\"error\":\"invalid_request\"}");
+        }
+    }
+    char token[65]{};
+    if (!cookie_token(request, token)) {
+        return error(request, "401 Unauthorized", "{\"error\":\"authentication_required\"}");
+    }
+    bool authenticated = false;
+    bool stored = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const int64_t now = esp_timer_get_time();
+        for (auto &session : sessions) {
+            if (session.expires <= now || mbedtls_ct_memcmp(session.token, token, 64) != 0) continue;
+            authenticated = true;
+            Session::Page *slot = nullptr;
+            for (auto &page : session.pages) {
+                if (std::strcmp(page.id, id) == 0) {
+                    slot = &page;
+                    break;
+                }
+                if (page.expires <= now && !slot) slot = &page;
+            }
+            if (slot) {
+                if (std::strcmp(slot->id, id) != 0 || slot->expires <= now) {
+                    *slot = {};
+                    std::memcpy(slot->id, id, 33);
+                }
+                if (static_cast<uint32_t>(sequence->valueint) > slot->sequence) {
+                    slot->sequence = static_cast<uint32_t>(sequence->valueint);
+                    slot->open = cJSON_IsTrue(open);
+                    slot->expires = now + kPageLeaseUs;
+                }
+                stored = true;
+            }
+            break;
+        }
+    }
+    mbedtls_platform_zeroize(token, sizeof(token));
+    if (!authenticated) return error(request, "401 Unauthorized", "{\"error\":\"authentication_required\"}");
+    if (!stored) return error(request, "503 Service Unavailable", "{\"error\":\"presence_capacity\"}");
+    return error(request, "200 OK", "{\"ok\":true}");
 }
 
 static esp_err_t send_asset(httpd_req_t *request, const uint8_t *start,

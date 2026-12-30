@@ -1,5 +1,6 @@
 #include "status_led.h"
 #include "matter_service.h"
+#include "web_auth.h"
 #include "sdkconfig.h"
 
 #include <atomic>
@@ -49,7 +50,8 @@ void led_task(void *)
             next_status_poll = esp_timer_get_time() + 50000;
         }
         State state = select_state(booting.load(), uncommissioned, window,
-                                   commissioning, updating.load(), commissioned);
+                                   commissioning, updating.load(), commissioned,
+                                   web_auth::page_open());
         Settings settings{};
         uint32_t color = 0;
         const bool settings_loaded = get_settings(settings) == ESP_OK;
