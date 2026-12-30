@@ -394,6 +394,34 @@ function parseImportDps(value) {
   return new Set(ids).size === ids.length ? ids : null;
 }
 
+async function deviceChangeError(response) {
+  if (response.status === 409 || response.status === 500) {
+    try {
+      const data = await response.json();
+      if (["duplicate_device", "capacity", "device_change_restored",
+        "device_change_uncertain", "device_restart_required"].includes(data.error)) {
+        return data.error;
+      }
+    } catch (_) {
+      return "server";
+    }
+  }
+  return "server";
+}
+
+function deviceChangeRecoveryMessage(error) {
+  if (error === "device_change_restored") {
+    return "The change failed and the previous configuration was restored. Restart the bridge, then check the device.";
+  }
+  if (error === "device_change_uncertain") {
+    return "The saved configuration is uncertain because storage failed. Restart the bridge and check the device before making changes.";
+  }
+  if (error === "device_restart_required") {
+    return "This device requires a bridge restart. After restarting, check its configuration before making changes.";
+  }
+  return "";
+}
+
 async function postDevice(device) {
   let response;
   try {
@@ -412,17 +440,7 @@ async function postDevice(device) {
     }
     return { ok: true, connected: data.connected };
   }
-  if (response.status === 409) {
-    try {
-      const data = await response.json();
-      if (data.error === "duplicate_device" || data.error === "capacity") {
-        return { ok: false, error: data.error };
-      }
-    } catch (_) {
-      return { ok: false, error: "server" };
-    }
-  }
-  return { ok: false, error: "server" };
+  return { ok: false, error: await deviceChangeError(response) };
 }
 
 function showToast(message) {
@@ -718,7 +736,9 @@ function bindDeviceActions() {
         button.disabled = false;
       }
       if (!response.ok) {
-        showToast("Unable to delete the device");
+        const message = deviceChangeRecoveryMessage(await deviceChangeError(response));
+        if (message) window.alert(message);
+        else showToast("Unable to delete the device");
         return;
       }
       devices = devices.filter(item => item.index !== device.index);
@@ -2048,6 +2068,12 @@ async function submitTinyTuyaImport(event) {
       session.messages.push(`${item.name}: the ID already exists in the bridge.`);
     } else {
       failed++;
+      const recoveryMessage = deviceChangeRecoveryMessage(result.error);
+      if (recoveryMessage) {
+        session.messages.push(`${item.name}: ${recoveryMessage}`);
+        skipped += selected.length - i - 1;
+        break;
+      }
       session.messages.push(result.error === "capacity"
         ? `${item.name}: no space available in the bridge.`
         : `${item.name}: the bridge could not save the device.`);
@@ -2296,6 +2322,11 @@ document.getElementById("device-form").addEventListener("submit", async event =>
     button.disabled = false;
   }
   if (!result.ok) {
+    const recoveryMessage = deviceChangeRecoveryMessage(result.error);
+    if (recoveryMessage) {
+      window.alert(recoveryMessage);
+      return;
+    }
     showToast(result.error === "duplicate_device"
       ? "A device with that ID already exists"
       : result.error === "capacity"

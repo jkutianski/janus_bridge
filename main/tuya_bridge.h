@@ -4,6 +4,7 @@
 #include <esp_err.h>
 
 #include <esp_matter.h>
+#include "device_change.h"
 #include "device_storage.h"
 #include "dp_profiles.h"
 #include "tuya_protocol.h"
@@ -71,11 +72,12 @@ esp_err_t tuya_bridge_set_device(
     const char *dev_id,
     const char *local_key,
     tuya_protocol_version version,
-    const char *name = nullptr,
-    const char *type = nullptr,
-    uint16_t dp_count = 4,
-    const uint16_t *dp_ids = nullptr,
-    const char *profile = nullptr);
+    const char *name,
+    const char *type,
+    uint16_t dp_count,
+    const uint16_t *dp_ids,
+    const char *profile,
+    DeviceChangeRecovery &recovery);
 esp_err_t tuya_bridge_send_dp(
     uint16_t dev_idx,
     uint16_t dp_id,
@@ -93,7 +95,7 @@ tuya_power_state tuya_bridge_get_power_state(uint16_t dev_idx);
 bool tuya_bridge_is_reachable(uint16_t dev_idx);
 tuya_reconnect_mode tuya_bridge_get_reconnect_mode();
 bool tuya_bridge_set_reconnect_mode(tuya_reconnect_mode mode);
-esp_err_t tuya_bridge_delete_device(uint16_t dev_idx);
+esp_err_t tuya_bridge_delete_device(uint16_t dev_idx, DeviceChangeRecovery &recovery);
 esp_err_t tuya_bridge_discover_devices(
     char *json_out,
     size_t json_out_size,

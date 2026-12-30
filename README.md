@@ -346,6 +346,12 @@ schema changes.
 6. Verify the device's reported state and its Matter endpoints.
 
 The aggregator can be commissioned before any Tuya devices are configured.
+If a device edit or deletion is saved but its Matter endpoint update fails,
+the bridge attempts to restore the previous saved configuration and asks for a
+restart. If storage or the restoration fails, the saved state is uncertain:
+restart and check the device configuration before making further changes.
+An interruption during a change is not an atomic rollback; keep a device
+configuration backup.
 Endpoints are published when devices are added. To open another pairing window,
 use **Matter > Open pairing** and wait for the interface to confirm **Window
 open**. The window lasts 15 minutes; **Close** closes it.

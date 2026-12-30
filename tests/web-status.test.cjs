@@ -1103,6 +1103,21 @@ test("failed deletion leaves the device visible and reports the error", async ()
   }
 });
 
+test("deletion reports rollback and uncertain storage without hiding the device", async () => {
+  for (const error of ["device_change_restored", "device_change_uncertain", "device_restart_required"]) {
+    const context = loadApp();
+    const { button } = bindDeleteButton(context);
+    let message = "";
+    context.window.alert = text => { message = text; };
+    context.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error }) });
+    await button.click();
+    assert.equal(vm.runInContext("devices.length", context), 2);
+    assert.match(message, /restart/i);
+    if (error === "device_change_restored") assert.match(message, /previous configuration was restored/i);
+    if (error === "device_change_uncertain") assert.match(message, /uncertain/i);
+  }
+});
+
 test("delete does not send a request when cancelled or missing the bridge index", async () => {
   for (const scenario of ["cancelled", "missing index"]) {
     const context = loadApp();
@@ -2244,6 +2259,32 @@ test("import review lets users choose profiles and submits the selected mapping"
   assert.match(element("import-status").textContent, /Imported: 1/);
 });
 
+test("import stops and reports when a device change requires recovery", async () => {
+  const { context, element } = loadImport();
+  const rows = [0, 1].map(index => ({
+    dataset: { importIndex: String(index) },
+    querySelector: selector => ({
+      "[data-import-selected]": { checked: true },
+      "[data-import-profile]": { value: "" },
+      "[data-import-type]": { value: "onoff" },
+      "[data-import-dps]": { value: "1" }
+    })[selector]
+  }));
+  context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? rows : [];
+  context.session = { items: [
+    { id: "first", name: "First", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4" },
+    { id: "second", name: "Second", key: "0123456789abcdef", ip: "192.0.2.2", version: "3.4" }
+  ], messages: [], skipped: 0, running: false };
+  vm.runInContext("importSession = session", context);
+  let attempts = 0;
+  context.postDevice = async () => { attempts++; return { ok: false, error: "device_change_uncertain" }; };
+  context.loadRealData = async () => false;
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.equal(attempts, 1);
+  assert.match(context.session.messages.join(" "), /uncertain.*restart/i);
+  assert.match(element("import-status").textContent, /Skipped: 1/);
+});
+
 test("category-selected profiles show their mapping, preserve manual values and submit the profile", async () => {
   const { context, element } = loadImport();
   const listeners = {};
@@ -2486,6 +2527,20 @@ test("device save reports duplicate and capacity conflicts", async () => {
     const result = await vm.runInContext("postDevice(device)", context);
     assert.equal(result.ok, false);
     assert.equal(result.error, error);
+  }
+});
+
+test("device save exposes recovery errors for edits and imports", async () => {
+  const context = loadApp();
+  for (const error of ["device_change_restored", "device_change_uncertain", "device_restart_required"]) {
+    context.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error }) });
+    const result = await vm.runInContext("postDevice({})", context);
+    assert.equal(result.error, error);
+    context.error = error;
+    const message = vm.runInContext("deviceChangeRecoveryMessage(error)", context);
+    assert.match(message, /restart/i);
+    if (error === "device_change_restored") assert.match(message, /previous configuration was restored/i);
+    if (error === "device_change_uncertain") assert.match(message, /uncertain/i);
   }
 });
 

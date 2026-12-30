@@ -370,6 +370,25 @@ esp_err_t save_device(uint16_t dev_idx, const DeviceRecord &record)
     return err;
 }
 
+void quarantine_device_change(uint16_t dev_idx, DeviceChangeRecovery recovery)
+{
+    persistence_uncertain[dev_idx] = true;
+    disconnect_device(dev_idx, recovery == DeviceChangeRecovery::uncertain
+                                   ? "NVS error; restart required" : "Restart required");
+    delete tuya_devs[dev_idx].codec;
+    tuya_devs[dev_idx].codec = nullptr;
+}
+
+esp_err_t restore_device_record(uint16_t dev_idx, const DeviceRecord &previous)
+{
+    esp_err_t err = save_device(dev_idx, previous);
+    if (err != ESP_OK) {
+        ESP_LOGE(kTag, "Failed to restore previous device %u configuration: %s",
+                 dev_idx, esp_err_to_name(err));
+    }
+    return err;
+}
+
 esp_err_t save_device_endpoint(uint16_t dev_idx, uint16_t slot, uint16_t endpoint_id)
 {
     nvs_handle_t handle;
@@ -1867,8 +1886,10 @@ esp_err_t tuya_bridge_set_device(
     const char *type,
     uint16_t dp_count,
     const uint16_t *dp_ids,
-    const char *profile_id)
+    const char *profile_id,
+    DeviceChangeRecovery &recovery)
 {
+    recovery = DeviceChangeRecovery::none;
     if (dev_idx >= TUYA_DEVICE_COUNT || !tuya_devs || !valid_device_ipv4(ip) || !dev_id || !local_key) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -1878,7 +1899,10 @@ esp_err_t tuya_bridge_set_device(
         ESP_LOGW(kTag, "Device %u is busy; edit rejected", dev_idx);
         return ESP_ERR_INVALID_STATE;
     }
-    if (persistence_uncertain[dev_idx]) return ESP_ERR_INVALID_STATE;
+    if (persistence_uncertain[dev_idx]) {
+        recovery = DeviceChangeRecovery::restart_required;
+        return ESP_ERR_INVALID_STATE;
+    }
     tuya_device_t &device = tuya_devs[dev_idx];
     const char *new_profile_id = profile_id ? profile_id : "";
     const auto *profile = new_profile_id[0] ? bridge::profiles::find(device_profiles, new_profile_id) : nullptr;
@@ -1905,77 +1929,70 @@ esp_err_t tuya_bridge_set_device(
         pending.dp_id[slot] = dp_id == 0 ? static_cast<uint16_t>(slot + 1) : dp_id;
     }
 
+    DeviceRecord previous;
+    if (device.dev_id[0]) {
+        esp_err_t previous_err = make_device_record(dev_idx, device_config(device), previous);
+        if (previous_err != ESP_OK) return previous_err;
+    }
     DeviceRecord record;
     esp_err_t err = make_device_record(dev_idx, pending, record);
     if (err != ESP_OK) return err;
-    err = save_device(dev_idx, record);
-    if (err != ESP_OK) {
-        ESP_LOGE(kTag, "Failed to save device %u: %s", dev_idx, esp_err_to_name(err));
-        persistence_uncertain[dev_idx] = true;
-        disconnect_device(dev_idx, "NVS error; restart required");
+    return apply_device_change(recovery, [&]() {
+        esp_err_t save_err = save_device(dev_idx, record);
+        if (save_err != ESP_OK) {
+            ESP_LOGE(kTag, "Failed to save device %u: %s", dev_idx, esp_err_to_name(save_err));
+        }
+        return save_err;
+    }, [&]() -> esp_err_t {
+        if (device.dev_id[0] != '\0' &&
+            (strcmp(device.type[0] ? device.type : "onoff", pending.type) != 0 ||
+             device.dp_count != pending.dp_count)) {
+            endpoints_need_rebuild[dev_idx] = true;
+        }
+        disconnect_device(dev_idx, nullptr);
         delete device.codec;
         device.codec = nullptr;
-        return err;
-    }
+        if (!device.dev_id[0]) ++configured_devices;
+        set_power_state(dev_idx, tuya_power_state::unknown);
+        apply_device_config(device, pending);
 
-    if (device.dev_id[0] != '\0' &&
-        (strcmp(device.type[0] ? device.type : "onoff", pending.type) != 0 ||
-         device.dp_count != pending.dp_count)) {
-        endpoints_need_rebuild[dev_idx] = true;
-    }
-    disconnect_device(dev_idx, nullptr);
-    delete device.codec;
-    device.codec = nullptr;
-    if (!device.dev_id[0]) ++configured_devices;
-    set_power_state(dev_idx, tuya_power_state::unknown);
-    memcpy(device.ip, pending.ip, sizeof(device.ip));
-    memcpy(device.dev_id, pending.dev_id, sizeof(device.dev_id));
-    memcpy(device.local_key, pending.local_key, sizeof(device.local_key));
-    device.version = pending.version;
-    memcpy(device.name, pending.name, sizeof(device.name));
-    memcpy(device.type, pending.type, sizeof(device.type));
-    memcpy(device.profile, pending.profile, sizeof(device.profile));
-    device.dp_count = pending.dp_count;
-    memcpy(device.dp_id, pending.dp_id, sizeof(device.dp_id));
-
-    if (endpoints_need_rebuild[dev_idx]) {
-        for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
-            uint16_t endpoint_id = device.matter_ep[slot];
-            if (!endpoint_id) continue;
-            endpoint_t *endpoint = endpoint::get(matter_node, endpoint_id);
-            if (!endpoint) {
-                ESP_LOGE(kTag, "Missing Matter endpoint %u for device %u", endpoint_id, dev_idx);
-                persistence_uncertain[dev_idx] = true;
-                set_device_error(dev_idx, "Restart required");
-                return ESP_ERR_INVALID_STATE;
+        if (endpoints_need_rebuild[dev_idx]) {
+            for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
+                uint16_t endpoint_id = device.matter_ep[slot];
+                if (!endpoint_id) continue;
+                endpoint_t *endpoint = endpoint::get(matter_node, endpoint_id);
+                if (!endpoint) {
+                    ESP_LOGE(kTag, "Missing Matter endpoint %u for device %u", endpoint_id, dev_idx);
+                    return ESP_ERR_INVALID_STATE;
+                }
+                err = endpoint::destroy(matter_node, endpoint);
+                if (err != ESP_OK) {
+                    ESP_LOGE(kTag, "Failed to rebuild endpoint %u for device %u: %s",
+                             endpoint_id, dev_idx, esp_err_to_name(err));
+                    return err;
+                }
+                device.matter_ep[slot] = 0;
+                set_endpoint_route(dev_idx, slot, 0, 0);
             }
-            err = endpoint::destroy(matter_node, endpoint);
-            if (err != ESP_OK) {
-                ESP_LOGE(kTag, "Failed to rebuild endpoint %u for device %u: %s",
-                         endpoint_id, dev_idx, esp_err_to_name(err));
-                persistence_uncertain[dev_idx] = true;
-                set_device_error(dev_idx, "Restart required");
-                return err;
-            }
-            device.matter_ep[slot] = 0;
-            set_endpoint_route(dev_idx, slot, 0, 0);
         }
-    }
 
-    err = create_device_matter_endpoints(matter_node, dev_idx);
-    if (err != ESP_OK) {
-        persistence_uncertain[dev_idx] = true;
-        set_device_error(dev_idx, "Restart required");
-        return err;
-    }
-    endpoints_need_rebuild[dev_idx] = false;
+        err = create_device_matter_endpoints(matter_node, dev_idx);
+        if (err != ESP_OK) {
+            return err;
+        }
+        endpoints_need_rebuild[dev_idx] = false;
 
-    err = connect_device(dev_idx, false);
-    if (err != ESP_OK) {
-        ESP_LOGW(kTag, "Device %u saved but not connected: %s",
-                 dev_idx, esp_err_to_name(err));
-    }
-    return sync_device_matter_name(dev_idx);
+        err = connect_device(dev_idx, false);
+        if (err != ESP_OK) {
+            ESP_LOGW(kTag, "Device %u saved but not connected: %s",
+                     dev_idx, esp_err_to_name(err));
+        }
+        return sync_device_matter_name(dev_idx);
+    }, [&]() {
+        return restore_device_record(dev_idx, previous);
+    }, [&](DeviceChangeRecovery state) {
+        quarantine_device_change(dev_idx, state);
+    });
 }
 
 esp_err_t tuya_bridge_send_dp(
@@ -2258,8 +2275,9 @@ bool tuya_bridge_set_reconnect_mode(tuya_reconnect_mode mode)
     return changed;
 }
 
-esp_err_t tuya_bridge_delete_device(uint16_t dev_idx)
+esp_err_t tuya_bridge_delete_device(uint16_t dev_idx, DeviceChangeRecovery &recovery)
 {
+    recovery = DeviceChangeRecovery::none;
     if (dev_idx >= TUYA_DEVICE_COUNT || !tuya_devs) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -2269,29 +2287,37 @@ esp_err_t tuya_bridge_delete_device(uint16_t dev_idx)
         ESP_LOGW(kTag, "Device %u is busy; deletion rejected", dev_idx);
         return ESP_ERR_INVALID_STATE;
     }
-    if (persistence_uncertain[dev_idx]) return ESP_ERR_INVALID_STATE;
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
+    if (persistence_uncertain[dev_idx]) {
+        recovery = DeviceChangeRecovery::restart_required;
+        return ESP_ERR_INVALID_STATE;
+    }
+    tuya_device_t &device = tuya_devs[dev_idx];
+    DeviceRecord previous;
+    if (device.dev_id[0]) {
+        esp_err_t err = make_device_record(dev_idx, device_config(device), previous);
+        if (err != ESP_OK) return err;
+    }
+    return apply_device_change(recovery, [&]() -> esp_err_t {
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(kTag, "Failed to open NVS for device %u deletion: %s",
+                     dev_idx, esp_err_to_name(err));
+            return err;
+        }
         const DeviceRecord deleted;
         err = write_device_record(handle, dev_idx, deleted);
         if (err != ESP_OK) {
             nvs_close(handle);
             ESP_LOGE(kTag, "Failed to persist deletion of device %u: %s",
                      dev_idx, esp_err_to_name(err));
-            persistence_uncertain[dev_idx] = true;
-            disconnect_device(dev_idx, "NVS error; restart required");
-            delete tuya_devs[dev_idx].codec;
-            tuya_devs[dev_idx].codec = nullptr;
             return err;
         }
 
         remove_legacy_device_keys(handle, dev_idx);
         nvs_close(handle);
-    }
-
-    if (err == ESP_OK) {
-        tuya_device_t &device = tuya_devs[dev_idx];
+        return ESP_OK;
+    }, [&]() -> esp_err_t {
         for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
             uint16_t endpoint_id = device.matter_ep[slot];
             if (endpoint_id == 0) {
@@ -2300,14 +2326,10 @@ esp_err_t tuya_bridge_delete_device(uint16_t dev_idx)
             }
             endpoint_t *endpoint = endpoint::get(matter_node, endpoint_id);
             if (endpoint) {
-                err = endpoint::destroy(matter_node, endpoint);
+                esp_err_t err = endpoint::destroy(matter_node, endpoint);
                 if (err != ESP_OK) {
                     ESP_LOGE(kTag, "Failed to remove endpoint %u for device %u: %s",
                              endpoint_id, dev_idx, esp_err_to_name(err));
-                    persistence_uncertain[dev_idx] = true;
-                    disconnect_device(dev_idx, "Restart required");
-                    delete device.codec;
-                    device.codec = nullptr;
                     return err;
                 }
             }
@@ -2328,9 +2350,10 @@ esp_err_t tuya_bridge_delete_device(uint16_t dev_idx)
         endpoints_need_rebuild[dev_idx] = false;
         device.socket_fd = -1;
         device.version = tuya_protocol_version::V33;
-    } else {
-        ESP_LOGE(kTag, "Failed to delete device %u: %s", dev_idx, esp_err_to_name(err));
-    }
-
-    return err;
+        return ESP_OK;
+    }, [&]() {
+        return restore_device_record(dev_idx, previous);
+    }, [&](DeviceChangeRecovery state) {
+        quarantine_device_change(dev_idx, state);
+    });
 }

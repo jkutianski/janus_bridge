@@ -1,4 +1,5 @@
 #include "device_storage.h"
+#include "device_change.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -103,4 +104,88 @@ int main()
     const DeviceRecord deleted;
     check(write_device_record(1, 4, deleted) == ESP_OK);
     check(read_device_record(1, 4, loaded) == ESP_OK && !loaded.active);
+
+    for (const DeviceRecord &pending : {updated, deleted}) {
+        failure = Failure::none;
+        check(write_device_record(1, 4, old) == ESP_OK);
+        DeviceChangeRecovery recovery = DeviceChangeRecovery::none;
+        bool quarantined = false;
+        const esp_err_t result = apply_device_change(
+            recovery,
+            [&]() { return write_device_record(1, 4, pending); },
+            [&]() {
+                if (pending.active) {
+                    DeviceRecord partial = pending;
+                    partial.endpoints[0] = 45;
+                    check(write_device_record(1, 4, partial) == ESP_OK);
+                }
+                return ESP_FAIL;
+            },
+            [&]() { return write_device_record(1, 4, old); },
+            [&](DeviceChangeRecovery state) {
+                quarantined = true;
+                check(state == DeviceChangeRecovery::restored);
+            });
+        check(result == ESP_FAIL && quarantined && recovery == DeviceChangeRecovery::restored);
+        check(read_device_record(1, 4, loaded) == ESP_OK);
+        check(loaded.active && std::strcmp(loaded.config.dev_id, "old") == 0 &&
+              loaded.endpoints[0] == 17);
+    }
+
+    failure = Failure::none;
+    check(write_device_record(1, 4, deleted) == ESP_OK);
+    DeviceChangeRecovery creation_recovery = DeviceChangeRecovery::none;
+    check(apply_device_change(
+              creation_recovery,
+              [&]() { return write_device_record(1, 4, updated); },
+              []() { return ESP_FAIL; },
+              [&]() { return write_device_record(1, 4, deleted); },
+              [](DeviceChangeRecovery state) { check(state == DeviceChangeRecovery::restored); }) == ESP_FAIL);
+    check(creation_recovery == DeviceChangeRecovery::restored);
+    check(read_device_record(1, 4, loaded) == ESP_OK && !loaded.active);
+
+    failure = Failure::none;
+    check(write_device_record(1, 4, old) == ESP_OK);
+    DeviceChangeRecovery recovery = DeviceChangeRecovery::none;
+    bool quarantined = false;
+    check(apply_device_change(
+              recovery,
+              [&]() { return write_device_record(1, 4, updated); },
+              []() { return ESP_OK; },
+              [&]() { std::abort(); return ESP_FAIL; },
+              [&](DeviceChangeRecovery) { quarantined = true; }) == ESP_OK);
+    check(!quarantined && recovery == DeviceChangeRecovery::none);
+    check(read_device_record(1, 4, loaded) == ESP_OK &&
+          std::strcmp(loaded.config.dev_id, "new") == 0);
+
+    failure = Failure::none;
+    check(write_device_record(1, 4, old) == ESP_OK);
+    quarantined = false;
+    check(apply_device_change(
+              recovery,
+              [&]() { return write_device_record(1, 4, updated); },
+              [&]() { failure = Failure::before_write; return ESP_FAIL; },
+              [&]() { return write_device_record(1, 4, old); },
+              [&](DeviceChangeRecovery state) {
+                  quarantined = true;
+                  check(state == DeviceChangeRecovery::uncertain);
+              }) == ESP_FAIL);
+    check(quarantined && recovery == DeviceChangeRecovery::uncertain);
+    check(read_device_record(1, 4, loaded) == ESP_OK &&
+          std::strcmp(loaded.config.dev_id, "new") == 0);
+
+    failure = Failure::after_write;
+    quarantined = false;
+    bool applied = false;
+    check(apply_device_change(
+              recovery,
+              [&]() { return write_device_record(1, 4, old); },
+              [&]() { applied = true; return ESP_OK; },
+              [&]() { std::abort(); return ESP_FAIL; },
+              [&](DeviceChangeRecovery state) {
+                  quarantined = true;
+                  check(state == DeviceChangeRecovery::uncertain);
+              }) == ESP_FAIL);
+    check(!applied && quarantined && recovery == DeviceChangeRecovery::uncertain);
+    failure = Failure::none;
 }

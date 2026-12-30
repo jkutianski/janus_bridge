@@ -588,6 +588,18 @@ esp_err_t led_post_handler(httpd_req_t *request)
     return httpd_resp_sendstr(request, "{\"ok\":true}");
 }
 
+esp_err_t send_device_change_error(httpd_req_t *request, DeviceChangeRecovery recovery)
+{
+    httpd_resp_set_status(request, "500 Internal Server Error");
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(
+        request, recovery == DeviceChangeRecovery::restored
+                     ? "{\"error\":\"device_change_restored\"}"
+                 : recovery == DeviceChangeRecovery::uncertain
+                     ? "{\"error\":\"device_change_uncertain\"}"
+                     : "{\"error\":\"device_restart_required\"}");
+}
+
 esp_err_t devices_post_handler(httpd_req_t *request)
 {
     cJSON *body = nullptr;
@@ -712,6 +724,7 @@ esp_err_t devices_post_handler(httpd_req_t *request)
         httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid DP count or IDs");
         return ESP_FAIL;
     }
+    DeviceChangeRecovery recovery;
     err = tuya_bridge_set_device(
         dev_idx,
         ip->valuestring,
@@ -722,9 +735,13 @@ esp_err_t devices_post_handler(httpd_req_t *request)
         type && cJSON_IsString(type) ? type->valuestring : "onoff",
         dps,
         dp_ids,
-        profile_id);
+        profile_id,
+        recovery);
     cJSON_Delete(body);
     if (err != ESP_OK) {
+        if (recovery != DeviceChangeRecovery::none) {
+            return send_device_change_error(request, recovery);
+        }
         httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
                             "Unable to save Tuya device");
         return err;
@@ -825,8 +842,12 @@ esp_err_t devices_delete_handler(httpd_req_t *request)
         return ESP_FAIL;
     }
 
-    esp_err_t err = tuya_bridge_delete_device(static_cast<uint16_t>(value));
+    DeviceChangeRecovery recovery;
+    esp_err_t err = tuya_bridge_delete_device(static_cast<uint16_t>(value), recovery);
     if (err != ESP_OK) {
+        if (recovery != DeviceChangeRecovery::none) {
+            return send_device_change_error(request, recovery);
+        }
         httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
                             "Unable to delete device");
         return err;
