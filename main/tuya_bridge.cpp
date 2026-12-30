@@ -1,5 +1,6 @@
 #include "tuya_bridge.h"
 #include "tuya_liveness.h"
+#include "tuya_discovery_json.h"
 #include "device_operation_gate.h"
 #include "dp_mapping.h"
 #include "matter_endpoint_restore.h"
@@ -1266,8 +1267,6 @@ esp_err_t discover_devices_impl(
 
         char ip[16];
         inet_ntop(AF_INET, &source.sin_addr, ip, sizeof(ip));
-        char *json_start = nullptr;
-        char *json_end = nullptr;
         cJSON *item = nullptr;
 
         if (length >= 18 &&
@@ -1308,20 +1307,11 @@ esp_err_t discover_devices_impl(
                 memcpy(plain_preview, plaintext.data(), preview_length);
                 plain_preview[preview_length] = '\0';
                 ESP_LOGI(kTag, "UDP 6699 plaintext: %s", plain_preview);
-                json_start = strchr(reinterpret_cast<char *>(plaintext.data()), '{');
-                json_end = json_start ? strrchr(json_start, '}') : nullptr;
-                if (json_start && json_end) {
-                    *json_end = '\0';
-                    item = cJSON_Parse(json_start);
-                }
+                item = bridge::parse_discovery_json(
+                    reinterpret_cast<const char *>(plaintext.data()));
             }
         } else {
-            json_start = strchr(reinterpret_cast<char *>(buffer), '{');
-            json_end = json_start ? strrchr(json_start, '}') : nullptr;
-            if (json_start && json_end) {
-                *json_end = '\0';
-                item = cJSON_Parse(json_start);
-            }
+            item = bridge::parse_discovery_json(reinterpret_cast<const char *>(buffer));
             if (!item && length >= 16 &&
                 buffer[0] == 0x00 && buffer[1] == 0x00 &&
                 buffer[2] == 0x55 && buffer[3] == 0xaa) {
@@ -1354,15 +1344,8 @@ esp_err_t discover_devices_impl(
                             plaintext.resize(plaintext.size() - padding);
                         }
                         plaintext.push_back('\0');
-                        json_start =
-                            strchr(reinterpret_cast<char *>(plaintext.data()), '{');
-                        json_end = json_start
-                                       ? strrchr(json_start, '}')
-                                       : nullptr;
-                        if (json_start && json_end) {
-                            *json_end = '\0';
-                            item = cJSON_Parse(json_start);
-                        }
+                        item = bridge::parse_discovery_json(
+                            reinterpret_cast<const char *>(plaintext.data()));
                     }
                 }
             }

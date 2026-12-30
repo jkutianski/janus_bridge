@@ -20,6 +20,13 @@ add_executable(tuya_liveness_test tuya_liveness_test.cpp)
 target_include_directories(tuya_liveness_test PRIVATE ../main)
 add_test(NAME tuya_liveness_test COMMAND tuya_liveness_test)
 
+add_executable(tuya_discovery_test tuya_discovery_test.cpp
+    ../managed_components/espressif__cjson/cJSON/cJSON.c)
+target_compile_features(tuya_discovery_test PRIVATE cxx_std_17)
+target_include_directories(tuya_discovery_test PRIVATE ../main
+    ../managed_components/espressif__cjson/cJSON)
+add_test(NAME tuya_discovery_test COMMAND tuya_discovery_test)
+
 find_package(Threads REQUIRED)
 add_executable(device_operation_gate_test device_operation_gate_test.cpp)
 target_compile_features(device_operation_gate_test PRIVATE cxx_std_17)
