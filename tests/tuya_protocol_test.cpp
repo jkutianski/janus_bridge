@@ -141,6 +141,7 @@ static void test_session35()
 
     decoded = codec.decode(response35(session_key, 0x10, 7, {}));
     assert(decoded.ok && decoded.retcode == 7 && decoded.payload.empty());
+
 }
 
 static void test_invalid_session35()
@@ -235,6 +236,7 @@ static void test_session34()
     for (size_t i = 3; i < 15; ++i) assert(control_plain[i] == 0);
     assert(control_plain[15] == '{' && control_plain[16] == '}');
     for (size_t i = 17; i < sizeof(control_plain); ++i) assert(control_plain[i] == 15);
+
 }
 
 static void test_encode33()

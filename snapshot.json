@@ -1,0 +1,41 @@
+{
+    "timestamp": 1798674797.8611343,
+    "devices": [
+        {
+            "id": "eb405220feaddb42281dgh",
+            "ip": "192.168.1.22",
+            "active": 2,
+            "encrypt": true,
+            "productKey": "key5ckdnys3pqgec",
+            "token": true,
+            "wf_cfg": true,
+            "clientLink": 3,
+            "name": "",
+            "key": "",
+            "mac": "",
+            "ability": 0,
+            "dev_type": "default",
+            "origin": "broadcast",
+            "ver": "3.5"
+        },
+        {
+            "id": "eba49e9050d74a9e60gj4u",
+            "ip": "192.168.1.23",
+            "uuid": "2e615e386ae13399",
+            "active": 2,
+            "encrypt": true,
+            "productKey": "jiaetwoxevbye9xv",
+            "token": true,
+            "wf_cfg": true,
+            "sl": 0,
+            "clientLink": 2,
+            "name": "",
+            "key": "",
+            "mac": "",
+            "ability": 0,
+            "dev_type": "default",
+            "origin": "broadcast",
+            "ver": "3.5"
+        }
+    ]
+}

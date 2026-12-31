@@ -37,6 +37,7 @@ struct DecodedFrame {
 class Codec {
 public:
     Codec(ProtocolVersion version, const uint8_t (&local_key)[16]);
+    ~Codec();
 
     std::vector<uint8_t> encode(uint32_t command,
                                 const std::string &payload,

@@ -5,6 +5,7 @@
 #include <mbedtls/aes.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/md.h>
+#include <mbedtls/platform_util.h>
 
 namespace tuya {
 namespace {
@@ -161,6 +162,14 @@ Codec::Codec(ProtocolVersion version, const uint8_t (&local_key)[16])
 {
     memcpy(real_key_, local_key, 16);
     memcpy(key_, local_key, 16);
+}
+
+Codec::~Codec()
+{
+    mbedtls_platform_zeroize(real_key_, sizeof(real_key_));
+    mbedtls_platform_zeroize(key_, sizeof(key_));
+    mbedtls_platform_zeroize(local_nonce_, sizeof(local_nonce_));
+    mbedtls_platform_zeroize(remote_nonce_, sizeof(remote_nonce_));
 }
 
 std::vector<uint8_t> Codec::encode55(uint32_t sequence,

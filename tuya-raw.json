@@ -1,0 +1,281 @@
+{
+    "result": [
+        {
+            "active_time": 1796761924,
+            "biz_type": 0,
+            "category": "kg",
+            "create_time": 1796761924,
+            "icon": "smart/icon/ay1533018995496fyz5R/58d15eddf59b4616de98f4c2e98b0b2b.png",
+            "id": "eb405220feaddb42281dgh",
+            "ip": "181.98.40.29",
+            "lat": "0",
+            "local_key": "[W$g/G:C)5k!W09I",
+            "lon": "0",
+            "model": "",
+            "name": "Sica",
+            "online": true,
+            "owner_id": "329521056",
+            "product_id": "zrzxqyrpiatlbu56",
+            "product_name": "1gang wall switch  CBU",
+            "status": [
+                {
+                    "code": "switch_1",
+                    "value": false
+                },
+                {
+                    "code": "countdown_1",
+                    "value": 0
+                },
+                {
+                    "code": "relay_status",
+                    "value": "power_off"
+                },
+                {
+                    "code": "light_mode",
+                    "value": "relay"
+                },
+                {
+                    "code": "cycle_time",
+                    "value": ""
+                },
+                {
+                    "code": "random_time",
+                    "value": ""
+                },
+                {
+                    "code": "switch_inching",
+                    "value": ""
+                }
+            ],
+            "sub": false,
+            "time_zone": "-03:00",
+            "uid": "az1796751714286QE5tY",
+            "update_time": 1798636494,
+            "uuid": "65d701a06178bd39",
+            "mapping": {
+                "1": {
+                    "code": "switch_1",
+                    "type": "Boolean",
+                    "values": {}
+                },
+                "7": {
+                    "code": "countdown_1",
+                    "type": "Integer",
+                    "values": {
+                        "unit": "s",
+                        "min": 0,
+                        "max": 86400,
+                        "scale": 0,
+                        "step": 1
+                    }
+                },
+                "14": {
+                    "code": "relay_status",
+                    "type": "Enum",
+                    "values": {
+                        "range": [
+                            "power_off",
+                            "power_on",
+                            "last"
+                        ]
+                    }
+                },
+                "15": {
+                    "code": "light_mode",
+                    "type": "Enum",
+                    "values": {
+                        "range": [
+                            "relay",
+                            "pos",
+                            "none"
+                        ]
+                    }
+                },
+                "17": {
+                    "code": "cycle_time",
+                    "type": "String",
+                    "values": "{}"
+                },
+                "18": {
+                    "code": "random_time",
+                    "type": "String",
+                    "values": "{}"
+                },
+                "19": {
+                    "code": "switch_inching",
+                    "type": "String",
+                    "values": "{}"
+                }
+            }
+        },
+        {
+            "active_time": 1798167357,
+            "biz_type": 0,
+            "category": "tdq",
+            "create_time": 1793571290,
+            "icon": "smart/icon/ay15306906879543yc3O/1d11a2b51854015ad3e66c973dce1f96.png",
+            "id": "eba49e9050d74a9e60gj4u",
+            "ip": "181.98.40.29",
+            "lat": "-34.61",
+            "local_key": "W#'F]$=b48yCFGjo",
+            "lon": "-58.4",
+            "model": "ln\u6a21\u7ec4",
+            "name": "IW100",
+            "online": true,
+            "owner_id": "329521056",
+            "product_id": "jiaetwoxevbye9xv",
+            "product_name": "Relay-1-WiFi",
+            "status": [
+                {
+                    "code": "switch_1",
+                    "value": false
+                },
+                {
+                    "code": "countdown_1",
+                    "value": 0
+                },
+                {
+                    "code": "relay_status",
+                    "value": "0"
+                },
+                {
+                    "code": "cycle_time",
+                    "value": ""
+                },
+                {
+                    "code": "random_time",
+                    "value": ""
+                },
+                {
+                    "code": "switch_inching",
+                    "value": ""
+                },
+                {
+                    "code": "switch_type",
+                    "value": "flip"
+                }
+            ],
+            "sub": false,
+            "time_zone": "-03:00",
+            "uid": "az1796751714286QE5tY",
+            "update_time": 1798636470,
+            "uuid": "2e615e386ae13399",
+            "mapping": {
+                "1": {
+                    "code": "switch_1",
+                    "type": "Boolean",
+                    "values": {}
+                },
+                "9": {
+                    "code": "countdown_1",
+                    "type": "Integer",
+                    "values": {
+                        "unit": "s",
+                        "min": 0,
+                        "max": 86400,
+                        "scale": 0,
+                        "step": 1
+                    }
+                },
+                "38": {
+                    "code": "relay_status",
+                    "type": "Enum",
+                    "values": {
+                        "range": [
+                            "0",
+                            "1",
+                            "2"
+                        ]
+                    }
+                },
+                "41": {
+                    "code": "cycle_time",
+                    "type": "String",
+                    "values": "{\"maxlen\":255}"
+                },
+                "42": {
+                    "code": "random_time",
+                    "type": "String",
+                    "values": "{\"maxlen\":255}"
+                },
+                "43": {
+                    "code": "switch_inching",
+                    "type": "String",
+                    "values": "{\"maxlen\":255}"
+                },
+                "47": {
+                    "code": "switch_type",
+                    "type": "Enum",
+                    "values": {
+                        "range": [
+                            "flip",
+                            "sync",
+                            "button"
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "active_time": 1798171007,
+            "biz_type": 0,
+            "category": "dj",
+            "create_time": 1798171007,
+            "icon": "smart/icon/15548239257ypxzpm4qgx_0.jpg",
+            "id": "vdevo179817100720685",
+            "ip": "181.98.40.29",
+            "lat": "",
+            "local_key": "6^}jI]?Kpu>1V)o@",
+            "lon": "",
+            "model": "",
+            "name": "Pastilla de regulacion TRIAC WiFi-vdevo",
+            "online": true,
+            "owner_id": "329521056",
+            "product_id": "wnqaw70uBCsDqgZT",
+            "product_name": "WIFI Dimmer Module",
+            "status": [
+                {
+                    "code": "switch_led",
+                    "value": false
+                },
+                {
+                    "code": "bright_value",
+                    "value": 25
+                }
+            ],
+            "sub": false,
+            "time_zone": "",
+            "uid": "az1796751714286QE5tY",
+            "update_time": 1798171007,
+            "uuid": "vdevo179817100720685",
+            "mapping": {
+                "1": {
+                    "code": "switch_led",
+                    "type": "Boolean",
+                    "values": {}
+                },
+                "3": {
+                    "code": "bright_value",
+                    "type": "Integer",
+                    "values": {
+                        "min": 25,
+                        "scale": 0,
+                        "unit": "",
+                        "max": 255,
+                        "step": 1
+                    }
+                }
+            }
+        }
+    ],
+    "success": true,
+    "t": 1798675132578,
+    "tid": "f6d3d48904ac11f2bfddee43311bc799",
+    "file": {
+        "name": "tuya-raw.json",
+        "description": "Full raw list of Tuya devices.",
+        "account": "vapd7wuh9wsmjn5mudrw",
+        "date": "2026-12-30T20:58:57.378023",
+        "tinytuya": "1.22.0"
+    }
+}

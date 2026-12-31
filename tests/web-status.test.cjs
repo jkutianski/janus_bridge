@@ -1877,6 +1877,64 @@ test("import reads a selected device file and reaches the review", async () => {
   assert.equal(element("import-submit").disabled, false);
 });
 
+test("import retains missing network data for review without starting LAN discovery", async () => {
+  const { context, element } = loadImport();
+  const fetch = context.fetch;
+  const requests = [];
+  context.fetch = async (...args) => {
+    requests.push(args[0]);
+    return fetch(...args);
+  };
+  context.file = {
+    size: 200,
+    text: async () => JSON.stringify([
+      { id: "complete", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.5" },
+      { id: "missing-ip", key: "0123456789abcdef", version: "3.5" },
+      { id: "missing-version", key: "0123456789abcdef", ip: "192.0.2.2" }
+    ])
+  };
+  await vm.runInContext("startTinyTuyaImport(file)", context);
+  assert.match(element("import-status").textContent, /3 to review; 0 skipped/);
+  assert.match(element("import-items").innerHTML, /complete/);
+  assert.match(element("import-items").innerHTML, /missing-ip/);
+  assert.match(element("import-items").innerHTML, /missing-version/);
+  assert.match(element("import-items").innerHTML, /data-import-ip/);
+  assert.match(element("import-items").innerHTML, /data-import-version/);
+  assert.doesNotMatch(element("import-items").innerHTML, /data-import-inspect/);
+  assert.ok(requests.every(url => ["/api/devices", "/api/status", "/api/profiles", "/api/categories"].includes(url)));
+});
+
+test("import validates and saves manually entered network data", async () => {
+  const { context } = loadImport();
+  const controls = {
+    "[data-import-selected]": { checked: true },
+    "[data-import-profile]": { value: "" },
+    "[data-import-type]": { value: "onoff" },
+    "[data-import-dps]": { value: "1" }
+  };
+  const row = { dataset: { importIndex: "0" }, querySelector: selector => controls[selector] };
+  context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? [row] : [];
+  context.session = { items: [{ id: "device", name: "Device", key: "0123456789abcdef",
+    ip: "", version: "" }], messages: [], skipped: 0, running: false };
+  context.row = row;
+  vm.runInContext("importSession = session", context);
+  const saved = [];
+  context.postDevice = async device => { saved.push(device); return { ok: true, connected: true }; };
+  context.loadRealData = async () => true;
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.equal(saved.length, 0);
+  assert.match(context.document.getElementById("toast").textContent, /valid IP address/);
+  context.edit = (selector, value) => ({ target: {
+    value, closest: () => row, matches: candidate => candidate === selector
+  } });
+  vm.runInContext('updateImportNetworkField(edit("[data-import-ip]", " 192.0.2.10 "))', context);
+  vm.runInContext('updateImportNetworkField(edit("[data-import-version]", "3.5"))', context);
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].ip, "192.0.2.10");
+  assert.equal(saved[0].version, "3.5");
+});
+
 test("import reports invalid and oversized files", async () => {
   for (const [file, expected] of [
     [{ size: 1, text: async () => "{" }, /Unable to read the JSON file/],
@@ -1890,7 +1948,7 @@ test("import reports invalid and oversized files", async () => {
   }
 });
 
-test("TinyTuya import skips duplicates and unsupported entries and discovers missing data", () => {
+test("TinyTuya import skips duplicates and unsupported entries but retains missing network data", () => {
   const context = loadApp();
   const key = "0123456789abcdef";
   context.entries = [
@@ -1907,18 +1965,9 @@ test("TinyTuya import skips duplicates and unsupported entries and discovers mis
   context.plan = vm.runInContext("collectTinyTuyaDevices(entries, existing)", context);
   assert.equal(context.plan.items.length, 3);
   assert.equal(context.plan.skipped, 5);
-  context.discovered = [
-    { gwId: "new-2", ip: "192.168.1.32", version: "3.4" },
-    { id: "missing", ip: "192.168.1.33" }
-  ];
-  vm.runInContext("completeTinyTuyaDevices(plan, discovered)", context);
-  assert.equal(context.plan.items.length, 2);
   assert.equal(context.plan.items[0].version, "3.5");
-  assert.equal(context.plan.items[1].id, "new-2");
-  assert.equal(context.plan.items[1].ip, "192.168.1.32");
-  assert.equal(context.plan.items[1].version, "3.4");
-  assert.equal(context.plan.skipped, 6);
-  assert.match(context.plan.messages.join(" "), /supported version/);
+  assert.equal(context.plan.items[1].ip, "");
+  assert.equal(context.plan.items[1].version, "");
   assert.doesNotMatch(context.plan.messages.join(" "), /0123456789abcdef/);
 });
 
@@ -2208,7 +2257,8 @@ test("import review displays suggested values and leaves ambiguous types unselec
   assert.match(html, /value="outlet" selected>Outlet/);
   assert.match(html, /data-import-dps value="1,3"/);
   const second = html.slice(html.indexOf('data-import-index="1"'));
-  assert.doesNotMatch(second, /<option value="[^"]+" selected>/);
+  assert.doesNotMatch(second.match(/<select data-import-type required>[\s\S]*?<\/select>/)[0],
+    /<option value="[^"]+" selected>/);
   assert.match(second, /data-import-dps value="1"/);
   assert.match(second, /Category tdq has no suggested type/);
 });
@@ -2218,6 +2268,8 @@ test("import review lets users choose profiles and submits the selected mapping"
   const listeners = {};
   const controls = {
     "[data-import-selected]": { checked: true },
+    "[data-import-ip]": { value: "192.0.2.1" },
+    "[data-import-version]": { value: "3.4" },
     "[data-import-profile]": { value: "", addEventListener: (event, fn) => { listeners.profile = fn; } },
     "[data-import-type]": { value: "" },
     "[data-import-dps]": { value: "" },
@@ -2238,6 +2290,13 @@ test("import review lets users choose profiles and submits the selected mapping"
     suggestedProfiles: ["rgb_1_2"] }], messages: [], skipped: 0, running: false };
   vm.runInContext("deviceProfiles = profiles; importSession = session; renderImportReview(session)", context);
   assert.match(element("import-items").innerHTML, /RGB — possible match/);
+  element("import-items").querySelector = () => null;
+  controls["[data-import-selected]"].checked = false;
+  listeners.selected();
+  assert.equal(controls["[data-import-ip]"].disabled, true);
+  assert.equal(controls["[data-import-version]"].disabled, true);
+  controls["[data-import-selected]"].checked = true;
+  listeners.selected();
   controls["[data-import-profile]"].value = "rgb_1_2";
   listeners.profile();
   assert.equal(controls["[data-import-type]"].disabled, true);
@@ -2418,6 +2477,10 @@ test("manual device names must fit in 31 UTF-8 bytes", async () => {
 
   element("device-name").value = "á".repeat(15) + "x";
   await submit({ preventDefault() {} });
+  assert.equal(requests, 0);
+  assert.match(messages.at(-1), /Select the Tuya version/);
+  element("device-version").value = "3.3";
+  await submit({ preventDefault() {} });
   assert.equal(requests, 1);
 });
 
@@ -2443,6 +2506,7 @@ test("manual device DP IDs are validated before saving", async () => {
   context.loadRealData = async () => false;
   element("device-name").value = "Test";
   element("device-ip").value = "192.0.2.1";
+  element("device-version").value = "3.3";
   element("device-dp-count").value = "2";
   for (const value of ["65536", "65537", "1,1", "1,2,3", "1,"]) {
     element("device-dp-ids").value = value;
@@ -2474,6 +2538,7 @@ test("manual device save rejects invalid IPv4 addresses before sending", async (
   context.showToast = message => messages.push(message);
   context.postDevice = async () => { sent++; return { ok: false }; };
   element("device-name").value = "Test";
+  element("device-version").value = "3.3";
   for (const ip of ["999.999.999.999", "0.0.0.0", "255.255.255.255", "192.168.100.123extra"]) {
     element("device-ip").value = ip;
     await submit({ preventDefault() {} });

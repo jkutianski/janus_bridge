@@ -30,6 +30,7 @@
 #include <esp_mac.h>
 #include <esp_timer.h>
 #include <esp_log_write.h>
+#include <mbedtls/platform_util.h>
 #include <nvs.h>
 #include <cstdarg>
 #include <freertos/FreeRTOS.h>
@@ -51,7 +52,7 @@ extern const uint8_t qrcode_min_js_end[] asm("_binary_qrcode_min_js_end");
 namespace {
 
 constexpr char kTag[] = "tuya-web";
-constexpr size_t kMaxUriHandlers = 37;
+constexpr size_t kMaxUriHandlers = 38;
 constexpr size_t kLiveLogLines = 64;
 constexpr size_t kLiveLogLineSize = 512;
 
@@ -199,29 +200,6 @@ esp_err_t reset_nvs_post_handler(httpd_req_t *request)
     vTaskDelay(pdMS_TO_TICKS(1000));
     bridge_factory_reset();
     return ESP_OK;
-}
-
-esp_err_t discovery_get_handler(httpd_req_t *request)
-{
-    char *json = static_cast<char *>(malloc(16384));
-    if (!json) {
-        httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "Unable to allocate discovery buffer");
-        return ESP_FAIL;
-    }
-
-    esp_err_t err = tuya_bridge_discover_devices(json, 16384, 2500);
-    if (err != ESP_OK) {
-        free(json);
-        httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "Tuya discovery failed");
-        return err;
-    }
-
-    httpd_resp_set_type(request, "application/json");
-    err = httpd_resp_sendstr(request, json);
-    free(json);
-    return err;
 }
 
 esp_err_t devices_get_handler(httpd_req_t *request)
@@ -469,12 +447,14 @@ esp_err_t read_request_json(httpd_req_t *request, cJSON **root)
         int result = httpd_req_recv(request, body.data() + received,
                                     request->content_len - received);
         if (result <= 0) {
+            mbedtls_platform_zeroize(body.data(), body.size());
             return ESP_FAIL;
         }
         received += result;
     }
 
     *root = cJSON_Parse(body.data());
+    mbedtls_platform_zeroize(body.data(), body.size());
     if (!*root) {
         httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
                             "Malformed JSON");
@@ -1278,7 +1258,6 @@ esp_err_t tuya_web_server_start(void)
         {"/api/devices/export", HTTP_POST, devices_export_handler, nullptr},
         {"/api/devices/*", HTTP_DELETE, devices_delete_handler, nullptr},
         {"/api/devices/*", HTTP_POST, devices_control_handler, nullptr},
-        {"/api/discovery", HTTP_GET, discovery_get_handler, nullptr},
         {"/api/matter", HTTP_GET, matter_get_handler, nullptr},
         {"/api/matter", HTTP_POST, matter_post_handler, nullptr},
         {"/api/status", HTTP_GET, status_get_handler, nullptr},

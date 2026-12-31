@@ -1,6 +1,6 @@
 # Tuya / Smart Life to Matter bridge
 
-ESP32-S3 N16R8 firmware that discovers and controls Tuya LAN devices and exposes
+ESP32-S3 N16R8 firmware that controls configured Tuya LAN devices and exposes
 their configured data points (DPs) as bridged Matter endpoints. The embedded
 Janus Bridge web interface manages devices over HTTPS; an optional SH1106 or SSD1306 OLED
 shows connection status and commissioning information.
@@ -10,7 +10,7 @@ an overview, getting-started instructions, and browser-based USB installation.
 
 ## Current status
 
-- Tuya LAN discovery, TCP communication, reconnection, and protocol 3.3/3.4/3.5
+- Tuya TCP communication, reconnection, and protocol 3.3/3.4/3.5
   framing, encryption, and session-key negotiation where required.
 - Bidirectional routing between configured Tuya DPs and supported Matter
   attributes, with an ESP-Matter bridge aggregator.
@@ -18,7 +18,7 @@ an overview, getting-started instructions, and browser-based USB installation.
   identifiers are restored across restarts.
 - HTTPS pages and API, HTTP-to-HTTPS redirection, and a persistent, device-specific
   self-signed certificate. Web access requires a local account.
-- Device editing, discovery, deletion, and import/export of `devices.json`
+- Device creation, editing, deletion, and import/export of `devices.json`
   through the web interface.
 - Incremental Matter status/QR updates, diagnostics with a live-log toggle, and
   runtime memory/status information.
@@ -394,7 +394,7 @@ resources with other services; increasing them does not by itself guarantee
 more usable devices.
 
 Local Tuya keys must be obtained from your own account/device setup, for example
-through TinyTuya. LAN discovery does **not** retrieve local keys.
+through TinyTuya.
 Re-pairing a Tuya device can change its key; update the bridge configuration if
 the existing key is no longer valid.
 
@@ -535,16 +535,17 @@ matches are marked using recognized DP codes and types.
 If category mappings cannot be loaded, category-based preselection is disabled
 and the review reports the error. If profiles cannot be loaded, supported
 manual configurations remain available, but saved profiles cannot be restored.
-Missing IP/version information can be completed by LAN discovery. Duplicate IDs,
-subdevices, unsupported versions/categories, and incomplete entries are skipped
-or reported; ambiguous mappings require manual review. The file limit is 5 MB.
+Missing IP addresses and versions can be entered manually in the review.
+The bridge does not discover devices or inspect their DPs.
+Duplicate IDs, subdevices and unsupported versions/categories are skipped and
+reported; ambiguous mappings require manual review. The file limit is 5 MB.
 See [Documentation/web/README.md](Documentation/web/README.md) for detailed import behavior.
 
-Tuya control uses TCP port 6668; discovery listens on UDP ports 6666, 6667, and
-7000. Allow local traffic between the bridge and devices. Guest-network isolation
-or VLAN/firewall restrictions can prevent discovery and control.
-If UDP discovery finds no devices, the bridge scans the local /24 in bounded
-TCP batches; this fallback can take several seconds.
+Enter the IP, device ID, local key, protocol version and DP settings manually
+when adding a device outside the import workflow. Manual mapping accepts up to
+four boolean or numeric DPs.
+Tuya control uses TCP port 6668. Allow local traffic between the bridge and
+devices; guest-network isolation or VLAN/firewall restrictions can prevent control.
 The 3.3/3.4 protocols use AES-ECB payload encryption; 3.4 also uses HMAC
 authentication, and 3.5 uses AES-GCM. Raw frame payloads must not be treated as
 plain JSON before protocol decoding.
@@ -707,7 +708,6 @@ Serving the static files alone does not provide the firmware API.
 | POST | `/api/devices/export` | Export device configuration and local keys; requires authentication and CSRF header |
 | DELETE | `/api/devices/{index}` | Delete a device and its endpoints |
 | POST | `/api/devices/{index}/control` | Send on/off to the manual first DP or profile `onoff` DP, e.g. `{"on": true}` |
-| GET | `/api/discovery` | Discover Tuya LAN devices |
 | GET | `/api/matter` | QR payload, manual code, and window status |
 | POST | `/api/matter` | Request `{"action": "open"}` or `{"action": "close"}` |
 | GET | `/api/status` | Runtime, network, device count, and Matter status |
@@ -962,7 +962,7 @@ but AI findings can differ between executions.
 | File / directory | Responsibility |
 | --- | --- |
 | [main/app_main.cpp](main/app_main.cpp) | Startup, Matter attribute/event callbacks, and BOOT task |
-| [main/tuya_bridge.cpp](main/tuya_bridge.cpp) | LAN discovery/transport, NVS configuration, DP routing, and endpoint lifecycle |
+| [main/tuya_bridge.cpp](main/tuya_bridge.cpp) | LAN transport, NVS configuration, DP routing, and endpoint lifecycle |
 | [main/tuya_protocol.cpp](main/tuya_protocol.cpp) | Wire framing, crypto, and session negotiation |
 | [main/tuya_liveness.h](main/tuya_liveness.h) | Probe and response-timeout state |
 | [main/matter_service.cpp](main/matter_service.cpp) | Shared, stack-locked status/code reads and scheduled window changes |
@@ -1032,7 +1032,7 @@ display, and device interoperability checks.
 ## Troubleshooting and limitations
 
 - **Session key rejected / device offline:** check the current local key,
-  protocol version, IP, and LAN reachability. Discovery cannot repair a wrong key.
+  protocol version, IP, and LAN reachability.
 - **No web access:** confirm Wi-Fi provisioning and the station IP, then use
   HTTPS. Check the browser's certificate warning and local firewall/isolation.
 - **Controller still shows an offline device as online:** allow for controller

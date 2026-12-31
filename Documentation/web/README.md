@@ -248,10 +248,11 @@ in the file, and subdevices are skipped.
 When duplicate entries have the same key, missing IP and version values are
 completed using the data available in both entries.
 
-If the IP or version is missing, the bridge discovers them on the local network.
-Devices that remain incomplete or use versions other than 3.3, 3.4, and 3.5
-are skipped. Results report skipped entries, errors, and devices saved offline.
-The file can be up to 5 MB.
+Enter missing IP addresses and versions manually in the review. The bridge does
+not discover devices or inspect their DPs. Select a profile or mapping only after
+checking the actual device. A valid IP and supported version (3.3, 3.4, or 3.5)
+are required before import. Unsupported versions are skipped. Results report
+skipped entries, errors, and devices saved offline. The file can be up to 5 MB.
 
 Devices are published as Matter endpoints of the bridge and retain their
 identifiers across restarts. Google Home may take time to show changes.

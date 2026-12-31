@@ -360,32 +360,6 @@ function collectTinyTuyaDevices(entries, existing, profiles = [], categories = n
   return { items, messages, skipped };
 }
 
-function completeTinyTuyaDevices(plan, discovered) {
-  const ready = [];
-  for (const item of plan.items) {
-    const matches = discovered.filter(device =>
-      device && (device.id === item.id || device.gwId === item.id));
-    if (!item.ip) {
-      const match = matches.find(device => validImportIp(device.ip));
-      if (match) item.ip = match.ip;
-    }
-    if (!item.version) {
-      const match = matches.find(device => importVersion(device.version));
-      if (match) item.version = importVersion(match.version);
-    }
-    if (!item.ip || !item.version) {
-      const missing = [!item.ip ? "IP" : "", !item.version ? "supported version" : ""]
-        .filter(Boolean).join(" and ");
-      plan.messages.push(`${item.name}: ${missing} not found`);
-      plan.skipped++;
-    } else {
-      ready.push(item);
-    }
-  }
-  plan.items = ready;
-  return plan;
-}
-
 function parseImportDps(value) {
   const parts = value.split(",").map(part => part.trim());
   if (parts.length < 1 || parts.length > 4 ||
@@ -549,7 +523,6 @@ function renderDevices() {
     <div class="toolbar">
       <input id="device-search" class="search-input" type="search" placeholder="Search by name or IP">
       <div class="toolbar-actions">
-        <button id="discover-button" class="secondary-button">Discover LAN devices</button>
         <button id="import-button" class="secondary-button" ${importSession || exportPending ? "disabled" : ""}>Import devices.json</button>
         <button id="export-button" class="secondary-button" ${exportPending || importSession ? "disabled" : ""}>Export devices.json</button>
         <button id="add-device-button" class="primary-button">Add device</button>
@@ -558,24 +531,6 @@ function renderDevices() {
     <div id="devices-grid" class="devices-grid">
       ${devices.map((device, index) => deviceCard(device, index)).join("")}
     </div>`;
-
-  document.getElementById("discover-button").addEventListener("click", () => {
-    showToast("Discovering Tuya devices...");
-    apiFetch("/api/discovery", { cache: "no-store" })
-      .then(response => response.ok ? response.json() : [])
-      .then(async found => {
-        if (!Array.isArray(found) || found.length === 0) {
-          showToast("No Tuya devices found");
-          return;
-        }
-        if (!await openDeviceModal()) return;
-        document.getElementById("device-ip").value = found[0].ip || "";
-        document.getElementById("device-id").value = found[0].id || found[0].gwId || "";
-        document.getElementById("device-name").value = found[0].name || "Tuya device";
-        showToast(`${found.length} device(s) found`);
-      })
-      .catch(() => showToast("Unable to discover LAN devices"));
-  });
 
   document.getElementById("add-device-button").addEventListener("click", () => openDeviceModal());
   document.getElementById("import-button").addEventListener("click", () => {
@@ -1799,6 +1754,7 @@ function showImportMessages(session) {
 
 function closeImportModal() {
   if (importSession && importSession.running) return;
+  if (importSession) importSession.items.forEach(item => { item.key = ""; });
   importSession = null;
   document.getElementById("import-modal").classList.remove("open");
   document.getElementById("import-modal").setAttribute("aria-hidden", "true");
@@ -1820,7 +1776,7 @@ function renderImportReview(session) {
         <strong>${escapeHtml(device.name)}</strong>
       </label>
       <div class="import-meta">
-        ID: ${escapeHtml(device.id)} · IP: ${escapeHtml(device.ip)} · Tuya ${escapeHtml(device.version)}
+        ID: ${escapeHtml(device.id)}
         ${device.shortened ? " · Name shortened" : ""}
       </div>
       ${device.category && !device.type
@@ -1830,6 +1786,16 @@ function renderImportReview(session) {
           : ""}
       ${device.unsupported ? "<small>Select a compatible DP profile for this category.</small>" : ""}
       <div class="form-grid">
+        <label>IP address
+          <input type="text" data-import-ip value="${escapeHtml(device.ip)}" required>
+        </label>
+        <label>Tuya version
+          <select data-import-version required>
+            <option value="">Select version</option>
+            ${["3.3", "3.4", "3.5"].map(version =>
+              `<option value="${version}"${device.version === version ? " selected" : ""}>${version}</option>`).join("")}
+          </select>
+        </label>
         <label>DP profile
           <select data-import-profile>
             <option value="">Manual (one endpoint per DP)</option>
@@ -1879,6 +1845,10 @@ function renderImportReview(session) {
       profileSelect.disabled = !selected.checked;
       typeInput.disabled = !selected.checked || Boolean(profile);
       dpInput.disabled = !selected.checked || Boolean(profile);
+      const ipInput = row.querySelector("[data-import-ip]");
+      const versionInput = row.querySelector("[data-import-version]");
+      if (ipInput) ipInput.disabled = !selected.checked;
+      if (versionInput) versionInput.disabled = !selected.checked;
       const help = row.querySelector("[data-import-profile-help]");
       if (profile) {
         const notice = profileNotice(profile);
@@ -1901,12 +1871,20 @@ function renderImportReview(session) {
   submit.disabled = session.items.length === 0;
   submit.hidden = session.items.length === 0;
   document.getElementById("import-status").textContent = session.items.length
-    ? `${session.items.length} to review; ${session.skipped} skipped. Confirm each profile or manual type and DPs.`
+    ? `${session.items.length} to review; ${session.skipped} skipped. Confirm IP, version, profile or manual type, and DPs.`
     : `No devices to import; ${session.skipped} skipped.`;
   if (!session.items.length) {
     document.querySelector("#import-modal .modal-footer [data-close-import]").textContent = "Close";
   }
   showImportMessages(session);
+}
+
+function updateImportNetworkField(event) {
+  const row = event.target.closest(".import-item");
+  const item = row && importSession?.items[Number(row.dataset.importIndex)];
+  if (!item) return;
+  if (event.target.matches("[data-import-ip]")) item.ip = event.target.value.trim();
+  if (event.target.matches("[data-import-version]")) item.version = event.target.value;
 }
 
 async function startTinyTuyaImport(file) {
@@ -1978,21 +1956,6 @@ async function startTinyTuyaImport(file) {
   if (importSession !== session) return;
   const plan = collectTinyTuyaDevices(entries, devices, deviceProfiles, categories);
   plan.messages.unshift(...session.messages);
-  let discovered = [];
-  if (plan.items.some(device => !device.ip || !device.version)) {
-    status.textContent = "Discovering IP and version on the local network...";
-    try {
-      const response = await apiFetch("/api/discovery", { cache: "no-store" });
-      if (!response.ok) throw new Error("Discovery failed");
-      discovered = await response.json();
-      if (!Array.isArray(discovered)) throw new Error("Invalid discovery response");
-    } catch (_) {
-      discovered = [];
-      plan.messages.push("Unable to complete discovery on the local network.");
-    }
-  }
-  if (importSession !== session) return;
-  completeTinyTuyaDevices(plan, discovered);
   session.items = plan.items;
   session.messages = plan.messages;
   session.skipped = plan.skipped;
@@ -2007,6 +1970,10 @@ async function submitTinyTuyaImport(event) {
   for (const row of document.querySelectorAll("#import-items .import-item")) {
     if (!row.querySelector("[data-import-selected]").checked) continue;
     const item = session.items[Number(row.dataset.importIndex)];
+    if (!item || !validImportIp(item.ip) || !importVersion(item.version)) {
+      showToast("Enter a valid IP address and select the Tuya version for each device");
+      return;
+    }
     const profileId = row.querySelector("[data-import-profile]").value;
     const profile = deviceProfiles.find(candidate => candidate.id === profileId);
     if (profileId && !profile) {
@@ -2183,6 +2150,7 @@ async function openDeviceModal(index = null) {
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
   document.body.classList.add("modal-open");
+  return true;
 }
 
 function updateDeviceProfile() {
@@ -2262,6 +2230,8 @@ document.getElementById("import-file").addEventListener("change", event => {
   event.target.value = "";
   if (file) startTinyTuyaImport(file);
 });
+document.getElementById("import-items").addEventListener("input", updateImportNetworkField);
+document.getElementById("import-items").addEventListener("change", updateImportNetworkField);
 document.getElementById("import-form").addEventListener("submit", submitTinyTuyaImport);
 document.getElementById("device-profile").addEventListener("change", updateDeviceProfile);
 document.getElementById("ota-overlay").addEventListener("cancel", event => event.preventDefault());
@@ -2307,6 +2277,10 @@ document.getElementById("device-form").addEventListener("submit", async event =>
   }
   if (!validImportIp(device.ip)) {
     showToast("Enter a valid IPv4 address");
+    return;
+  }
+  if (!importVersion(device.version)) {
+    showToast("Select the Tuya version");
     return;
   }
 

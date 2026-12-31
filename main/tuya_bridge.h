@@ -96,7 +96,3 @@ bool tuya_bridge_is_reachable(uint16_t dev_idx);
 tuya_reconnect_mode tuya_bridge_get_reconnect_mode();
 bool tuya_bridge_set_reconnect_mode(tuya_reconnect_mode mode);
 esp_err_t tuya_bridge_delete_device(uint16_t dev_idx, DeviceChangeRecovery &recovery);
-esp_err_t tuya_bridge_discover_devices(
-    char *json_out,
-    size_t json_out_size,
-    uint32_t timeout_ms);
