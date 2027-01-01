@@ -38,6 +38,9 @@ void led_task(void *)
     Activity activity;
     int64_t next_status_poll = 0;
     bool uncommissioned = false, window = false, commissioning = false, commissioned = false;
+    Settings settings{};
+    bool settings_loaded = false;
+    uint32_t settings_seen = UINT32_MAX;
     while (true) {
         const int64_t now = esp_timer_get_time();
         if (matter_ready.load() && !booting.load() && !updating.load() &&
@@ -47,27 +50,30 @@ void led_task(void *)
             commissioned = !uncommissioned;
             window = status.window_open;
             commissioning = status.commissioning_active;
-            next_status_poll = esp_timer_get_time() + 200000;
+            next_status_poll = now + 200000;
+        }
+        const uint32_t settings_revision = get_settings_revision();
+        if (settings_revision != settings_seen) {
+            settings_loaded = get_settings(settings) == ESP_OK;
+            settings_seen = settings_revision;
         }
         State state = select_state(booting.load(), uncommissioned, window,
                                    commissioning, updating.load(), commissioned,
                                    web_auth::page_open());
-        Settings settings{};
         uint32_t color = 0;
-        const bool settings_loaded = get_settings(settings) == ESP_OK;
         if (state != State::idle || !settings_loaded) {
             pending_activity.exchange(0);
             activity.clear();
         } else {
             activity.add(pending_activity.exchange(0));
-            const State selected = activity.select(esp_timer_get_time(), settings);
+            const State selected = activity.select(now, settings);
             if (selected != State::count) state = selected;
         }
         if (state != State::count && settings_loaded) {
             const auto &s = settings.states[static_cast<unsigned>(state)];
             const uint32_t effect = state == State::tuya || state == State::matter
-                                        ? activity_effect_level(s.effect, activity.elapsed_ms(esp_timer_get_time()))
-                                        : effect_level(s.effect, esp_timer_get_time() / 1000);
+                                        ? activity_effect_level(s.effect, activity.elapsed_ms(now))
+                                        : effect_level(s.effect, now / 1000);
             const uint32_t level = s.brightness * effect;
             const uint32_t red = ((s.color >> 16) & 255) * level / 10000;
             const uint32_t green = ((s.color >> 8) & 255) * level / 10000;

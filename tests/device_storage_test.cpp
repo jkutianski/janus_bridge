@@ -11,6 +11,7 @@ namespace {
 std::map<std::string, std::vector<uint8_t>> values;
 enum class Failure { none, before_write, after_write, commit };
 Failure failure = Failure::none;
+const char *erase_failure_key = nullptr;
 
 void check(bool value)
 {
@@ -27,7 +28,6 @@ DeviceRecord record(const char *id, uint16_t endpoint)
     result.config.dp_count = 2;
     result.config.dp_id[0] = 2;
     result.config.dp_id[1] = 3;
-    result.profile_fingerprint = 123;
     result.endpoints[0] = endpoint;
     return result;
 }
@@ -51,6 +51,26 @@ esp_err_t nvs_set_blob(nvs_handle_t, const char *key, const void *value, size_t 
     return failure == Failure::after_write ? ESP_FAIL : ESP_OK;
 }
 
+esp_err_t nvs_get_u8(nvs_handle_t, const char *key, uint8_t *value)
+{
+    const auto it = values.find(key);
+    if (it == values.end()) return ESP_ERR_NVS_NOT_FOUND;
+    if (it->second.size() != 1) return ESP_ERR_INVALID_SIZE;
+    *value = it->second[0];
+    return ESP_OK;
+}
+
+esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value)
+{
+    return nvs_set_blob(handle, key, &value, sizeof(value));
+}
+
+esp_err_t nvs_erase_key(nvs_handle_t, const char *key)
+{
+    if (erase_failure_key && std::strcmp(key, erase_failure_key) == 0) return ESP_FAIL;
+    return values.erase(key) ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
+}
+
 esp_err_t nvs_commit(nvs_handle_t)
 {
     return failure == Failure::commit ? ESP_FAIL : ESP_OK;
@@ -58,6 +78,64 @@ esp_err_t nvs_commit(nvs_handle_t)
 
 int main()
 {
+    const uint16_t old_ids[] = {1, 2};
+    const uint16_t same_ids[] = {1, 2};
+    const uint16_t changed_ids[] = {1, 3};
+    check(!device_dp_ids_changed(2, old_ids, 2, same_ids));
+    check(device_dp_ids_changed(2, old_ids, 2, changed_ids));
+    check(device_dp_ids_changed(2, old_ids, 1, same_ids));
+    const auto prior = record("prior", 17);
+    check(write_device_record(1, 0, prior) == ESP_OK);
+    check(write_device_record(1, 1, prior) == ESP_OK);
+    values["dev0.ip"] = {1};
+    values["dev1.ep3"] = {1};
+    values["unrelated"] = {42};
+    values["map_reset_v1"] = {1};
+    erase_failure_key = "dev1.ep3";
+    check(reset_old_device_records_once(1, 2) == ESP_FAIL);
+    check(values.count("map_reset_v2") == 0 && values.count("unrelated") == 1 &&
+          values.count("dev0.cfg") == 0 && values.count("dev1.cfg") == 1);
+    erase_failure_key = nullptr;
+    bool reset_performed = false;
+    check(reset_old_device_records_once(1, 2, &reset_performed) == ESP_OK && reset_performed);
+    check(values.count("dev0.cfg") == 0 && values.count("dev1.cfg") == 0 &&
+          values.count("dev0.ip") == 0 && values.count("dev1.ep3") == 0 &&
+          values.count("unrelated") == 1 && values.count("map_reset_v2") == 1);
+    check(write_device_record(1, 0, prior) == ESP_OK);
+    check(reset_old_device_records_once(1, 2, &reset_performed) == ESP_OK && !reset_performed);
+    DeviceRecord after_reset;
+    check(read_device_record(1, 0, after_reset) == ESP_OK && after_reset.active);
+
+    values.clear();
+    check(write_device_record(1, 0, prior) == ESP_OK);
+    failure = Failure::commit;
+    check(reset_old_device_records_once(1, 2) == ESP_FAIL);
+    check(values.count("map_reset_v2") == 0);
+    failure = Failure::none;
+    check(reset_old_device_records_once(1, 2) == ESP_OK);
+    check(values.count("dev0.cfg") == 0);
+
+    values.clear();
+    check(write_device_record(1, 0, prior) == ESP_OK);
+    failure = Failure::before_write;
+    check(reset_old_device_records_once(1, 2) == ESP_FAIL);
+    check(values.count("dev0.cfg") == 0 && values.count("map_reset_v2") == 0);
+    failure = Failure::none;
+    check(reset_old_device_records_once(1, 2) == ESP_OK);
+
+    values.clear();
+    check(write_device_record(1, 0, prior) == ESP_OK);
+    failure = Failure::after_write;
+    check(reset_old_device_records_once(1, 2) == ESP_FAIL);
+    check(values.count("dev0.cfg") == 0 && values.count("map_reset_v2") == 1);
+    failure = Failure::none;
+    check(reset_old_device_records_once(1, 2) == ESP_OK);
+    values["map_reset_v2"] = {2};
+    check(reset_old_device_records_once(1, 2) == ESP_ERR_INVALID_STATE);
+    values["map_reset_v2"] = {1, 2};
+    check(reset_old_device_records_once(1, 2) == ESP_ERR_INVALID_SIZE);
+    values.clear();
+
     for (const char *ip : {"192.0.2.1", "1.1.1.1", "255.255.255.254", "0.0.0.1"}) {
         check(valid_device_ipv4(ip));
     }
@@ -69,6 +147,19 @@ int main()
     }
     DeviceRecord loaded;
     check(read_device_record(1, 4, loaded) == ESP_ERR_NVS_NOT_FOUND);
+    DeviceRecord mapped = record("mapped", 31);
+    std::strcpy(mapped.config.type, "dimmable");
+    mapped.config.mapping_count = 2;
+    mapped.config.mappings[0] = {2, bridge::MappingRole::onoff, 0, 0, 0, 0, 0, 0, {}};
+    mapped.config.mappings[1] = {3, bridge::MappingRole::level, 0, 25, 255, 1, 0, 0, {}};
+    check(write_device_record(1, 3, mapped) == ESP_OK);
+    check(read_device_record(1, 3, loaded) == ESP_OK &&
+          loaded.config.mapping_count == 2 && loaded.config.mappings[1].min == 25 &&
+          loaded.config.mappings[1].max == 255);
+    mapped.config.mappings[1].endpoint = 3;
+    check(write_device_record(1, 3, mapped) == ESP_ERR_INVALID_ARG);
+    mapped.format = 1;
+    check(!valid_device_record(mapped));
     const auto old = record("old", 17);
     const auto updated = record("new", 29);
     check(write_device_record(1, 4, old) == ESP_OK);

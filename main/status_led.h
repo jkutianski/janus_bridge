@@ -103,6 +103,7 @@ bool valid(const Settings &settings);
 bool valid_for_save(const Settings &settings);
 esp_err_t initialize_settings();
 esp_err_t get_settings(Settings &settings);
+uint32_t get_settings_revision();
 esp_err_t set_settings(const Settings &settings);
 esp_err_t start();
 bool available();

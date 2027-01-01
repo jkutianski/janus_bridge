@@ -214,6 +214,8 @@ bool mapping(const cJSON *object, const char *type, Mapping& out, std::string& e
     else if (std::strcmp(role->valuestring, "position") == 0) out.role = Role::position;
     else if (std::strcmp(role->valuestring, "contact") == 0) out.role = Role::contact;
     else if (std::strcmp(role->valuestring, "motion") == 0) out.role = Role::motion;
+    else if (std::strcmp(role->valuestring, "relay_status") == 0) out.role = Role::relay_status;
+    else if (std::strcmp(role->valuestring, "light_mode") == 0) out.role = Role::light_mode;
     else return fail(error, "Unknown role");
 
     const bool light = std::strcmp(type, "dimmable") == 0 || std::strcmp(type, "rgb") == 0;
@@ -222,7 +224,9 @@ bool mapping(const cJSON *object, const char *type, Mapping& out, std::string& e
         (out.role == Role::level && light) ||
         (out.role == Role::position && std::strcmp(type, "cover") == 0) ||
         (out.role == Role::motion && std::strcmp(type, "cover") == 0) ||
-        (out.role == Role::contact && std::strcmp(type, "sensor") == 0);
+        (out.role == Role::contact && std::strcmp(type, "sensor") == 0) ||
+        ((out.role == Role::relay_status || out.role == Role::light_mode) &&
+         (light || std::strcmp(type, "onoff") == 0 || std::strcmp(type, "outlet") == 0));
     if (!compatible) return fail(error, "Role incompatible with profile type");
     int32_t dp = 0;
     if (!integer(field(object, "dp"), 1, 65535, dp)) return fail(error, "Invalid or missing DP");
@@ -252,12 +256,14 @@ bool mapping(const cJSON *object, const char *type, Mapping& out, std::string& e
     if (direction && (out.report != direction_report || out.command != direction_command))
         return fail(error, "Conflicting direction and report/command");
     if ((!out.report && !out.command) || (out.role == Role::contact && out.command) ||
-        (out.role == Role::motion && (out.report || !out.command || out.invert)))
+        (out.role == Role::motion && (out.report || !out.command || out.invert)) ||
+        ((out.role == Role::relay_status || out.role == Role::light_mode) && out.invert))
         return fail(error, "Invalid mapping directions");
 
     const bool scaled = out.role == Role::level || out.role == Role::position;
     const cJSON *dp_type = field(object, "dpType");
-    const char *expected_type = scaled ? "value" : (out.role == Role::motion ? "enum" : "bool");
+    const char *expected_type = scaled ? "value" :
+        (out.role == Role::motion || out.role == Role::relay_status || out.role == Role::light_mode ? "enum" : "bool");
     if (dp_type && (!cJSON_IsString(dp_type) ||
                     std::strcmp(dp_type->valuestring, expected_type) != 0))
         return fail(error, "Unsupported or incompatible DP type");
@@ -378,6 +384,18 @@ const char *support_name(SupportLevel support)
     case SupportLevel::experimental: return "experimental";
     }
     return "experimental";
+}
+
+bool valid_enum_value(Role role, const char *value)
+{
+    if (!value) return false;
+    if (role == Role::relay_status)
+        return std::strcmp(value, "off") == 0 || std::strcmp(value, "on") == 0 ||
+               std::strcmp(value, "memory") == 0;
+    if (role == Role::light_mode)
+        return std::strcmp(value, "relay") == 0 || std::strcmp(value, "pos") == 0 ||
+               std::strcmp(value, "none") == 0;
+    return false;
 }
 
 const Mapping *find_dp(const Profile& profile, uint16_t dp)

@@ -99,7 +99,23 @@ button { cursor: pointer; }
 
 .nav-item:hover { background: var(--panel-soft); color: var(--text); }
 .nav-item.active { background: var(--blue-soft); color: var(--blue); font-weight: 700; }
-.nav-icon { width: 20px; text-align: center; font-size: 17px; }
+.nav-icon { width: 20px; text-align: center; font-size: 20px; }
+.material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-feature-settings: "liga";
+  font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 20;
+}
 
 .sidebar-status {
   display: flex;
@@ -307,14 +323,67 @@ button { cursor: pointer; }
   gap: 16px;
 }
 
-.device-card { padding: 18px; }
+.device-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 18px;
+}
 .device-card-header { display: flex; align-items: flex-start; justify-content: space-between; }
 .device-card h3 { margin: 12px 0 4px; font-size: 16px; }
 .device-card-address { color: var(--muted); font-size: 12px; }
 .device-card h3, .device-card-address { overflow-wrap: anywhere; }
 .device-power-state { margin-top: 12px; color: var(--muted); font-size: 13px; }
 .device-power-state strong { color: var(--text); }
-.device-card-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 16px 0; }
+.device-settings {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+.device-settings-title {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.device-setting {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+}
+.device-setting + .device-setting { border-top: 1px solid var(--line); }
+.device-setting:last-child { padding-bottom: 0; }
+.device-setting-info { display: grid; min-width: 0; gap: 3px; }
+.device-setting-info label { color: var(--text); font-size: 13px; font-weight: 700; }
+.device-setting-info small { color: var(--muted); font-size: 11px; }
+.device-setting-info strong { color: #59647a; font-weight: 600; }
+.device-setting-controls { display: flex; min-width: 0; gap: 6px; }
+.device-setting select {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+}
+.device-setting select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.device-setting-controls button { flex-shrink: 0; padding: 0 10px; }
+.device-card-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: auto 0 16px;
+  padding-top: 16px;
+}
 .meta-box { min-width: 0; padding: 10px; border-radius: 8px; background: var(--panel-soft); overflow-wrap: anywhere; }
 .meta-box small { display: block; color: var(--muted); margin-bottom: 4px; }
 .device-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -591,6 +660,65 @@ body.ota-busy { overflow: hidden; }
 .import-item-title { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .import-item-title input { flex: none; }
 .import-meta { margin: 6px 0 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import-rule-suggestions {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--panel-soft);
+  overflow-wrap: anywhere;
+}
+.import-rule-suggestions strong, .import-rule-suggestions small { display: block; }
+.import-rule-suggestions small { color: var(--muted); }
+.import-rule-suggestions ul { margin: 8px 0 0; padding-left: 20px; }
+.import-rule-suggestions li + li { margin-top: 8px; }
+.import-mapping-table-wrap { width: 100%; margin-top: 8px; overflow-x: auto; }
+.import-mapping-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  table-layout: auto;
+  background: var(--panel);
+  font-size: 12px;
+}
+.import-mapping-table th,
+.import-mapping-table td {
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: normal;
+}
+.import-mapping-table th {
+  background: var(--panel-soft);
+  font-weight: 600;
+}
+.import-mapping-table th:nth-child(1),
+.import-mapping-table td:nth-child(1) { width: 72px; min-width: 72px; text-align: center; }
+.import-mapping-table th:nth-child(2),
+.import-mapping-table td:nth-child(2) { width: 64px; min-width: 64px; }
+.import-mapping-table th:nth-child(3),
+.import-mapping-table td:nth-child(3) { width: 170px; min-width: 170px; }
+.import-mapping-table th:nth-child(4),
+.import-mapping-table td:nth-child(4) { width: 220px; min-width: 220px; }
+.import-mapping-table input[type="checkbox"] { margin: 0; }
+.device-mapping-editor {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+.device-mapping-editor strong,
+.device-mapping-editor small { display: block; }
+.device-mapping-editor small { color: var(--muted); margin-top: 4px; }
+.device-mapping-table input,
+.device-mapping-table select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.device-mapping-table input[type="checkbox"] { width: auto; }
 #import-details { color: #59647a; font-size: 13px; overflow-wrap: anywhere; }
 #import-details ul { padding-left: 20px; }
 
@@ -686,6 +814,8 @@ body.ota-busy { overflow: hidden; }
   .device-card { padding: 15px; }
   .device-card-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .device-card-actions button { min-height: 44px; }
+  .device-setting select { height: 44px; font-size: 16px; }
+  .device-setting-controls button { min-height: 44px; }
 
   .table-wrap {
     margin: 0;

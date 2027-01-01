@@ -10,6 +10,14 @@ an overview, getting-started instructions, and browser-based USB installation.
 
 ## Current status
 
+**Upgrade warning:** On its first start, after storage initializes, this firmware
+deletes all saved Tuya devices and their endpoint assignments. Export a device
+backup before updating. Wi-Fi, the web account, and Matter fabrics are not
+erased. Completed deletion is not undone if OTA validation fails or the firmware
+rolls back. If startup fails before deletion, or deletion itself fails, some
+devices may remain.
+Import review applies matching DP rules when the device is saved.
+
 - Tuya TCP communication, reconnection, and protocol 3.3/3.4/3.5
   framing, encryption, and session-key negotiation where required.
 - Bidirectional routing between configured Tuya DPs and supported Matter
@@ -398,20 +406,26 @@ through TinyTuya.
 Re-pairing a Tuya device can change its key; update the bridge configuration if
 the existing key is no longer valid.
 
-Manual configurations create one bridged endpoint per DP. Profile-based
-configurations group the profile's DPs in one bridged endpoint. Device names, addresses, IDs,
+Manual configurations create one bridged endpoint per DP. Imported mapping
+rules group an unambiguous switch and brightness DP in one endpoint. Device names, addresses, IDs,
 keys, protocol versions, types, DP IDs, and endpoint IDs are stored in NVS.
 Editing a name updates the bridge's Matter labels, but controllers may retain
 their own names. Deleting a device removes its endpoints; going offline does
 not, preserving endpoint identity and controller automations.
 
 Device settings and saved endpoint IDs are written as one versioned NVS record.
-Existing per-field records remain readable and are migrated when a device is
-saved or an endpoint ID needs saving. Older firmware cannot read the new record:
-after a downgrade or OTA rollback it may see an older legacy configuration, or
-no configuration. Export a backup before updating and verify or restore devices
-after a rollback. A failed NVS write can have an uncertain outcome; the bridge
-disables the affected device until restart, when it reloads the durable record.
+This firmware deletes prior device records and legacy per-field records on its
+first start, before creating Matter endpoints. After an interruption, deletion
+is retried the next time this firmware starts; startup stops if it cannot be
+completed. The reset is not
+a secure flash erase and may leave inactive Matter attribute data in storage.
+A completion marker
+prevents later restarts from deleting newly configured devices. It remains set
+across firmware rollback, so a later reinstallation does not repeat the reset.
+Matter controllers may need to remove old endpoints and recreate automations.
+The exported backup contains local keys and must be kept secure. A failed NVS
+write can have an uncertain outcome; the bridge disables the affected device
+until restart, when it reloads the durable record.
 
 ### Device types and compatibility
 
@@ -420,7 +434,7 @@ disables the affected device until restart, when it reloads the durable record.
 | `onoff` | On/Off light | Boolean on/off |
 | `outlet` | On/Off plug-in unit | Boolean on/off |
 | `dimmable` | Dimmable light | On/off and numeric level; reported levels are clamped to 0-254 |
-| `rgb` | Extended color light (manual); dimmable light (profile) | On/off and level only; color-specific DP translation is not implemented |
+| `rgb` | Extended color light (manual) | On/off and level only; color-specific DP translation is not implemented |
 | `cover` | Window covering | Experimental lift control; compatibility depends on the selected DP mapping |
 | Contat sensor (`sensor`) | Contact sensor | Boolean-state reports; not a generic temperature/energy sensor mapping |
 
@@ -430,82 +444,26 @@ verify numeric scales and multi-function devices rather than assuming a generic
 DP list is sufficient. Existing `onoff` devices remain lights; select `outlet`
 for plug-in units.
 
-### Compiled DP profiles
+### DP mapping rules
 
-Profile mappings depend on the actual Tuya product. Not all profiles or Matter
-controller interactions have been tested with physical devices.
+The import review selects mappings from [`profiles/mapping_rules.json`](profiles/mapping_rules.json)
+using each TinyTuya DP's code and type and any category or product ID specified
+by the rule. Omitted match fields impose no restriction. Product ID, category,
+code pattern and type determine priority; equally ranked rules are ambiguous
+and are not selected. Unmatched and excess DPs are omitted. At most four DPs
+can be selected, including web-only settings. Brightness is grouped with a
+switch only when there is exactly one of each.
 
-The optional **DP profile** selector in the device editor lists definitions from
-[`profiles/profiles.json`](profiles/profiles.json), embedded at build time.
-Profiles are not downloaded or installed from the web. **Manual** retains the
-original one-endpoint-per-DP behavior and existing configurations are not
-migrated. Select a profile only when its DPs, ranges, and directions match the
-actual device; the included examples are generic, not product identification.
-For TinyTuya imports, [`profiles/categories.json`](profiles/categories.json)
-maps category codes to candidate profile IDs. The build runs
-[`profiles/generate_categories.py`](profiles/generate_categories.py) to validate
-the references and generate `build/esp-idf/main/category_profiles_generated.h`.
-Edit the JSON sources, not the generated header; changes take effect after
-rebuilding and updating the bridge. A category's optional `janusProfiles` array
-contains IDs from `profiles.json`; missing arrays mean no catalog match. Duplicate
-category codes, duplicate profile IDs, and unknown references fail the build.
-The firmware exposes the compiled mapping through `/api/categories`. Categories
-`dsd` and `sxd`, absent from the catalog, retain their legacy light-profile
-suggestions.
-An existing device's profile cannot be changed: delete and re-add the device
-if a different endpoint layout is needed. This changes Matter endpoint identity
-and may require controller automations to be recreated.
-
-The current file is an object containing `schemaVersion: 1` and a `profiles`
-array; the original unversioned array is also accepted. Each profile has a
-unique, stable `id`, display `name`, `type`, optional `supportLevel`
-(`full`, `partial`, or `experimental`), and up to four `mappings`.
-Each mapping has a `role` and numeric Tuya `dp`. Optional `direction` is
-`report`, `command`, or `both`; legacy `report` and `command` booleans remain
-supported. If both representations are supplied, they must agree. Two entries
-may share a role only when their directions do not overlap and their DPs differ.
-For example:
-
-```json
-[
-  {"role":"onoff","dp":1,"direction":"report","dpType":"bool"},
-  {"role":"onoff","dp":2,"direction":"command","dpType":"bool"}
-]
-```
-
-Roles are `onoff`, `level`, `position`, `motion`, and `contact`. Optional `dpType`
-must match the role: `bool` for `onoff`/`contact`, `value` for `level`/`position`,
-and `enum` for `motion`. Other enum uses, `string`, and `raw` are rejected.
-Numeric roles accept both `min` and `max` for the Tuya range (defaults 0–254
-and 0–100); `invert` reverses the value. Contact is report-only and motion is
-command-only.
-
-The experimental `cover_123_open` and `cover_123_close` profiles use DP 1
-(`open`, `stop`, `close`) for movement commands, DP 2 for target percentage,
-and DP 3 for current percentage. Choose `cover_123_open` if Tuya reports 100
-when fully open; choose `cover_123_close` if it reports 100 when fully closed.
-Matter's internal lift percentage uses the opposite convention to many user
-interfaces: 0 is open and 100 is closed. DP 7 movement reports are not mapped.
-The older `cover_dp1` and manual mappings do not provide a Stop command.
-These profiles and controller interactions have not been verified on hardware;
-command acceptance does not confirm that the motor actually moved.
-
-The `rgb_1_2` profile keeps its ID and stored mapping, but now exposes a Matter
-dimmable light instead of advertising unsupported color control. Controllers may
-cache the old device type; updating or re-pairing could be necessary and may
-affect automations. Manual `rgb` endpoints retain their previous type.
-
-Profile IDs and their mapping semantics are immutable after use. Metadata and
-equivalent direction/type spellings do not change the stored fingerprint. A changed or
-missing saved profile is rejected at startup rather than silently misrouting
-commands; publish a new ID for changes. Profile state is persisted in NVS and
-is not understood by older firmware, so a downgrade or OTA rollback to a version
-predating profiles can misinterpret such devices. Back up configuration and
-remove profile-based devices before downgrading. Device-specific configuration
-is sensitive; do not include local keys or IDs in contributed profiles.
+Review the selected values and range warnings before importing. In particular,
+the Sica relay rule uses `off`, `on` and `memory` even if TinyTuya reports a
+different range. Settings display the last device report, not command
+confirmation. Imported mappings are saved per device, not looked up again when
+rules change; delete and re-add a device to change its mappings. This changes
+Matter endpoint identity. Mappings and controller interactions have not been
+verified on hardware.
 
 The web on/off control and displayed power state use the first configured DP
-for manual devices, or the `onoff` mapping for profile-based devices.
+for manual devices, or the first `onoff` mapping for imported devices.
 State is **Unknown** until a response is received; sending a command is not proof
 that the device applied it.
 The bridge probes devices after 20 seconds without a response and allows
@@ -514,31 +472,80 @@ The bridge probes devices after 20 seconds without a response and allows
 Offline endpoints report Matter `Reachable=false`, but controller apps may delay
 or cache their own availability display.
 
+### Obtain device information with TinyTuya
+
+TinyTuya runs on your computer, not on the bridge. Its wizard uses the Tuya
+cloud to obtain device IDs, local keys and any available DP metadata. Janus
+also needs each device's local IPv4 address, Tuya protocol version and
+compatible DP mapping.
+
+1. Pair the devices with the **Smart Life** or **Tuya Smart** app. Create a
+   [Tuya IoT Platform](https://iot.tuya.com/) developer account and a cloud
+   project in the data center used by your app account. Link the app account
+   to the project and authorize the required IoT Core and Authorization
+   services. See the [TinyTuya setup wizard instructions](https://github.com/jasonacox/tinytuya#setup-wizard---getting-local-keys)
+   for current portal steps and service requirements.
+2. On a computer with Python, open a terminal in a private working directory
+   and install TinyTuya:
+
+   ```powershell
+   python -m pip install tinytuya
+   ```
+
+3. Run the wizard:
+
+   ```powershell
+   python -m tinytuya wizard
+   ```
+
+   Enter the cloud project's Access ID, Access Secret and API region when
+   prompted. For the sample device ID, use an ID from the cloud project or
+   enter `scan` when offered. The wizard creates `devices.json` with device
+   names, IDs and local keys, and `tuya-raw.json` with the cloud response.
+   Optional device polling can also create `snapshot.json`.
+4. To find local IP addresses and protocol versions, connect the computer to
+   the same accessible LAN as the devices and run:
+
+   ```powershell
+   python -m tinytuya scan
+   ```
+
+   Match results by device ID, not just by name. Scanning requires network and
+   firewall access to UDP ports 6666, 6667 and 7000 and TCP port 6668; some
+   devices may not be found or may not report all fields. Polling a device can
+   interrupt another local client. Verify its IP and version independently if
+   needed; Janus supports versions 3.3, 3.4 and 3.5.
+5. In `devices.json`, check the device's `mapping` for DP IDs, codes and types
+   when available. If you chose optional polling, `snapshot.json` can show
+   reported DP IDs and values. These may be incomplete: verify the device's
+   functions, ranges, directions and behavior before choosing a mapping. A DP
+   number or category alone does not establish what a device does.
+6. In Janus, choose **Devices > Import devices.json** and select the wizard's
+   `devices.json`. Enter any missing IP address and version in the review, then
+   review the mappings selected for each DP.
+
+The wizard may create additional credential files. Treat its output, cloud
+credentials and local keys as secrets: do not commit, publish or share them.
+If a device is reset or re-paired, its local key may change; run the wizard
+again and update its Janus configuration.
+
 ### Import and export
 
 **Export devices.json** downloads the configured Tuya devices, including their
-local keys, network details, Matter types, DP IDs and selected profiles. The file
+local keys, network details, Matter types, DP IDs and selected mappings. The file
 contains **unencrypted local keys**: store it securely and never publish it.
 Import it using **Import devices.json** to review and restore the devices.
-Saved profiles must exist unchanged in the destination firmware; incompatible
-profiles are skipped and reported. This file does not restore Matter fabrics,
+Backups containing the old DP profiles are skipped and reported. This file does not restore Matter fabrics,
 controller pairings or endpoint IDs. Export requires confirmation because it
 includes local keys.
 
-The same import button also reads a TinyTuya JSON file in the browser, proposes known
-light/outlet mappings, and lets you select a DP profile or review the manual
-type and DP IDs for each device. If a device has no Janus metadata and exactly one
-profile matches its category, that profile is preselected for review. Category
-alone does not establish DP compatibility; check the actual device's DP IDs,
-ranges, directions and extra DPs before importing. Other possible profile
-matches are marked using recognized DP codes and types.
-If category mappings cannot be loaded, category-based preselection is disabled
-and the review reports the error. If profiles cannot be loaded, supported
-manual configurations remain available, but saved profiles cannot be restored.
+The same import button reads a TinyTuya JSON file in the browser and selects
+matching DP rules for review. Check the actual device's DP values and ranges
+before importing. If rules cannot be loaded, the import does not proceed.
 Missing IP addresses and versions can be entered manually in the review.
 The bridge does not discover devices or inspect their DPs.
-Duplicate IDs, subdevices and unsupported versions/categories are skipped and
-reported; ambiguous mappings require manual review. The file limit is 5 MB.
+Duplicate IDs, subdevices and unsupported versions are skipped and reported.
+Unmatched and ambiguous DPs are not configured. The file limit is 5 MB.
 See [Documentation/web/README.md](Documentation/web/README.md) for detailed import behavior.
 
 Enter the IP, device ID, local key, protocol version and DP settings manually
@@ -702,12 +709,11 @@ Serving the static files alone does not provide the firmware API.
 | POST | `/api/auth/setup` | Create or replace the account with `username`, `password`, and OLED `code` |
 | POST | `/api/auth/logout` | Revoke the current session |
 | GET | `/api/devices` | Device list and reported state |
-| GET | `/api/profiles` | Compiled, validated DP profiles |
-| GET | `/api/categories` | Compiled Tuya category-to-profile mappings |
 | POST | `/api/devices` | Add or update a device |
 | POST | `/api/devices/export` | Export device configuration and local keys; requires authentication and CSRF header |
 | DELETE | `/api/devices/{index}` | Delete a device and its endpoints |
-| POST | `/api/devices/{index}/control` | Send on/off to the manual first DP or profile `onoff` DP, e.g. `{"on": true}` |
+| POST | `/api/devices/{index}/control` | Send on/off to the first on/off DP, e.g. `{"on": true}` |
+| POST | `/api/devices/{index}/settings` | Send a supported web-only mapped setting using device `id`, `setting`, and `value` |
 | GET | `/api/matter` | QR payload, manual code, and window status |
 | POST | `/api/matter` | Request `{"action": "open"}` or `{"action": "close"}` |
 | GET | `/api/status` | Runtime, network, device count, and Matter status |
@@ -974,7 +980,7 @@ but AI findings can differ between executions.
 | [main/oled_frame.h](main/oled_frame.h) | Monochrome text/QR framebuffer |
 | [main/boot_button.h](main/boot_button.h) | Debounce, short-press, and reset-hold state |
 | [web/](web/) | Framework-free HTML/CSS/JavaScript embedded in firmware |
-| [profiles/](profiles/) | DP profiles, category mappings, and header generator |
+| [profiles/](profiles/) | DP matching rules and category reference data |
 | [tests/](tests/) | Host C++ tests, category-generator tests, and web regression tests |
 | [Documentation/](Documentation/) | Web guide, third-party notices, and board pinout |
 | [third_party_licenses/](third_party_licenses/) | License texts for third-party components |

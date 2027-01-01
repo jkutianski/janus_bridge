@@ -108,6 +108,8 @@ int main()
     Settings settings{};
     assert(get_settings(settings) == ESP_ERR_INVALID_STATE);
     assert(initialize_settings() == ESP_OK && stored["profiles_v3"].size() == 46);
+    const uint32_t initialized_revision = get_settings_revision();
+    assert(initialized_revision != 0);
     assert(get_settings(settings) == ESP_OK);
     const Setting expected_defaults[] = {
 #ifdef STATUS_LED_TEST_CUSTOM_DEFAULTS
@@ -134,6 +136,7 @@ int main()
     settings.states[static_cast<unsigned>(State::web)] = {0x112233, 42, Effect::breathe};
     settings.states[2] = {0x123456, 77, Effect::blink};
     assert(set_settings(settings) == ESP_OK);
+    assert(get_settings_revision() != initialized_revision);
     settings.states[2] = {};
     assert(initialize_settings() == ESP_OK && get_settings(settings) == ESP_OK);
     assert(settings.states[2].color == 0x123456 && settings.states[2].brightness == 77 &&

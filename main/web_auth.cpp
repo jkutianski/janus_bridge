@@ -1,6 +1,8 @@
 #include "web_auth.h"
+#include "web_assets.h"
 
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -27,6 +29,12 @@ extern const uint8_t recovery_html_start[];
 extern const uint8_t recovery_html_end[];
 extern const uint8_t auth_js_start[];
 extern const uint8_t auth_js_end[];
+extern const uint8_t auth_html_gz_start[];
+extern const uint8_t auth_html_gz_end[];
+extern const uint8_t recovery_html_gz_start[];
+extern const uint8_t recovery_html_gz_end[];
+extern const uint8_t auth_js_gz_start[];
+extern const uint8_t auth_js_gz_end[];
 #else
 extern const uint8_t auth_html_start[] asm("_binary_auth_html_start");
 extern const uint8_t auth_html_end[] asm("_binary_auth_html_end");
@@ -34,6 +42,12 @@ extern const uint8_t recovery_html_start[] asm("_binary_recovery_html_start");
 extern const uint8_t recovery_html_end[] asm("_binary_recovery_html_end");
 extern const uint8_t auth_js_start[] asm("_binary_auth_js_start");
 extern const uint8_t auth_js_end[] asm("_binary_auth_js_end");
+extern const uint8_t auth_html_gz_start[] asm("_binary_auth_html_gz_start");
+extern const uint8_t auth_html_gz_end[] asm("_binary_auth_html_gz_end");
+extern const uint8_t recovery_html_gz_start[] asm("_binary_recovery_html_gz_start");
+extern const uint8_t recovery_html_gz_end[] asm("_binary_recovery_html_gz_end");
+extern const uint8_t auth_js_gz_start[] asm("_binary_auth_js_gz_start");
+extern const uint8_t auth_js_gz_end[] asm("_binary_auth_js_gz_end");
 #endif
 
 namespace bridge::web_auth {
@@ -79,12 +93,34 @@ unsigned challenge_failures = 0;
 unsigned login_failures = 0;
 int64_t login_window_start = 0;
 std::array<Session, 4> sessions{};
+std::atomic<uint32_t> open_page_count{0};
+std::atomic<int64_t> open_page_next_expiry{0};
+
+void recompute_open_pages(int64_t now)
+{
+    uint32_t count = 0;
+    int64_t earliest = 0;
+    for (const auto &session : sessions) {
+        if (session.expires <= now) continue;
+        for (const auto &page : session.pages) {
+            if (!page.open || page.expires <= now) continue;
+            ++count;
+            const int64_t expiry = page.expires < session.expires
+                                       ? page.expires : session.expires;
+            if (earliest == 0 || expiry < earliest) earliest = expiry;
+        }
+    }
+    open_page_count.store(count);
+    open_page_next_expiry.store(earliest);
+}
 
 void clear_sessions()
 {
     for (auto &session : sessions) {
         mbedtls_platform_zeroize(&session, sizeof(session));
     }
+    open_page_count.store(0);
+    open_page_next_expiry.store(0);
 }
 
 bool valid_username(const char *username)
@@ -361,14 +397,11 @@ bool authorize(httpd_req_t *request)
 bool page_open()
 {
     const int64_t now = esp_timer_get_time();
+    if (open_page_count.load() == 0) return false;
+    if (now < open_page_next_expiry.load()) return true;
     std::lock_guard<std::mutex> lock(mutex);
-    for (const auto &session : sessions) {
-        if (session.expires <= now) continue;
-        for (const auto &page : session.pages) {
-            if (page.open && page.expires > now) return true;
-        }
-    }
-    return false;
+    recompute_open_pages(now);
+    return open_page_count.load() != 0;
 }
 
 esp_err_t presence(httpd_req_t *request)
@@ -424,6 +457,7 @@ esp_err_t presence(httpd_req_t *request)
             }
             break;
         }
+        recompute_open_pages(now);
     }
     mbedtls_platform_zeroize(token, sizeof(token));
     if (!authenticated) return error(request, "401 Unauthorized", "{\"error\":\"authentication_required\"}");
@@ -431,30 +465,25 @@ esp_err_t presence(httpd_req_t *request)
     return error(request, "200 OK", "{\"ok\":true}");
 }
 
-static esp_err_t send_asset(httpd_req_t *request, const uint8_t *start,
-                            const uint8_t *end, const char *content_type)
-{
-    httpd_resp_set_type(request, content_type);
-    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
-    httpd_resp_set_hdr(request, "X-Frame-Options", "DENY");
-    httpd_resp_set_hdr(request, "Content-Security-Policy", "frame-ancestors 'none'");
-    return httpd_resp_send(request, reinterpret_cast<const char *>(start), end - start);
-}
-
 esp_err_t page(httpd_req_t *request)
 {
-    return send_asset(request, auth_html_start, auth_html_end, "text/html; charset=utf-8");
+    return send_embedded_asset(request, auth_html_start, auth_html_end,
+                               "text/html; charset=utf-8", false,
+                               auth_html_gz_start, auth_html_gz_end);
 }
 
 esp_err_t recovery_page(httpd_req_t *request)
 {
-    return send_asset(request, recovery_html_start, recovery_html_end, "text/html; charset=utf-8");
+    return send_embedded_asset(request, recovery_html_start, recovery_html_end,
+                               "text/html; charset=utf-8", false,
+                               recovery_html_gz_start, recovery_html_gz_end);
 }
 
 esp_err_t script(httpd_req_t *request)
 {
-    return send_asset(request, auth_js_start, auth_js_end, "application/javascript");
+    return send_embedded_asset(request, auth_js_start, auth_js_end,
+                               "application/javascript", true,
+                               auth_js_gz_start, auth_js_gz_end);
 }
 
 esp_err_t login(httpd_req_t *request)
@@ -586,6 +615,7 @@ esp_err_t logout(httpd_req_t *request)
                 mbedtls_platform_zeroize(&session, sizeof(session));
             }
         }
+        recompute_open_pages(esp_timer_get_time());
     }
     mbedtls_platform_zeroize(token, sizeof(token));
     httpd_resp_set_hdr(request, "Set-Cookie",

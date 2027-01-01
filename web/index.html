@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#316fea">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Janus Bridge</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -21,28 +24,28 @@
 
     <nav class="nav" aria-label="Main navigation">
       <button class="nav-item active" data-page="dashboard">
-        <span class="nav-icon">⌂</span> Overview
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">dashboard</span><span class="nav-label">Overview</span>
       </button>
       <button class="nav-item" data-page="devices">
-        <span class="nav-icon">◫</span> Devices
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">devices_other</span><span class="nav-label">Devices</span>
       </button>
       <button class="nav-item" data-page="endpoints">
-        <span class="nav-icon">↯</span> Endpoints
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">account_tree</span><span class="nav-label">Endpoints</span>
       </button>
       <button class="nav-item" data-page="network">
-        <span class="nav-icon">◉</span> Network
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">wifi</span><span class="nav-label">Network</span>
       </button>
       <button class="nav-item" data-page="matter">
-        <span class="nav-icon">⌗</span> Matter
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">matter</span><span class="nav-label">Matter</span>
       </button>
       <button class="nav-item" data-page="diagnostics">
-        <span class="nav-icon">⌘</span> Diagnostics
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">troubleshoot</span><span class="nav-label">Diagnostics</span>
       </button>
       <button class="nav-item" data-page="settings">
-        <span class="nav-icon">⚙</span> Settings
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">settings</span><span class="nav-label">Settings</span>
       </button>
       <button class="nav-item" data-page="firmware">
-        <span class="nav-icon">⬆</span> Firmware
+        <span class="nav-icon material-symbols-outlined" aria-hidden="true">system_update_alt</span><span class="nav-label">System</span>
       </button>
     </nav>
 
@@ -105,7 +108,7 @@
           </label>
           <label>
             Local Key
-            <input id="device-key" type="password" required minlength="16" placeholder="••••••••••••••••">
+            <input id="device-key" type="password" minlength="16" placeholder="••••••••••••••••">
           </label>
           <label>
             Tuya version
@@ -114,12 +117,6 @@
               <option value="3.3">3.3</option>
               <option value="3.4">3.4</option>
               <option value="3.5">3.5</option>
-            </select>
-          </label>
-          <label>
-            DP profile
-            <select id="device-profile">
-              <option value="">Manual (one endpoint per DP)</option>
             </select>
           </label>
           <label>
@@ -142,7 +139,7 @@
             <input id="device-dp-ids" type="text" placeholder="1,2,3,4">
           </label>
         </div>
-        <p id="device-profile-help">Profiles define their Matter type and DP mapping. An existing device's profile cannot be changed.</p>
+        <section id="device-mapping-editor" class="device-mapping-editor" hidden></section>
         <div class="modal-footer">
           <button type="button" class="secondary-button" data-close-modal>Cancel</button>
           <button type="submit" class="primary-button">Save device</button>

@@ -243,6 +243,19 @@ extern "C" void app_main()
         bridge::ota::finish_validation(false);
         return;
     }
+    nvs_handle_t devices_handle;
+    bool devices_reset = false;
+    err = nvs_open("tuya", NVS_READWRITE, &devices_handle);
+    if (err == ESP_OK) {
+        err = reset_old_device_records_once(devices_handle, TUYA_DEVICE_COUNT, &devices_reset);
+        nvs_close(devices_handle);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Unable to clear old Tuya devices; bridge startup stopped: %s", esp_err_to_name(err));
+        bridge::ota::finish_validation(false);
+        return;
+    }
+    if (devices_reset) ESP_LOGW(TAG, "Previous Tuya device records were cleared");
     err = bridge::led::initialize_settings();
     if (err == ESP_OK) err = bridge::led::start();
     if (err != ESP_OK) ESP_LOGE(TAG, "Status LED unavailable: %s", esp_err_to_name(err));

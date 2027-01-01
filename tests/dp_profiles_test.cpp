@@ -338,6 +338,32 @@ static void test_cover_motion_mapping()
     rejected(document(R"({"role":"motion","dp":1})", "onoff"));
 }
 
+static void test_web_setting_mappings()
+{
+    std::vector<Profile> profiles;
+    std::string error;
+    const auto json = document(
+        R"({"role":"onoff","dp":1},{"role":"relay_status","dp":14,"dpType":"enum"},)"
+        R"({"role":"light_mode","dp":15,"dpType":"enum"})", "onoff");
+    check(parse(json.c_str(), profiles, error));
+    check(find_command_role(profiles[0], Role::relay_status)->dp == 14);
+    check(find_dp(profiles[0], 15)->role == Role::light_mode);
+    check(valid_enum_value(Role::relay_status, "off"));
+    check(valid_enum_value(Role::relay_status, "on"));
+    check(valid_enum_value(Role::relay_status, "memory"));
+    check(!valid_enum_value(Role::relay_status, "power_off"));
+    check(!valid_enum_value(Role::relay_status, "power_on"));
+    check(!valid_enum_value(Role::relay_status, "last"));
+    check(!valid_enum_value(Role::relay_status, "toggle"));
+    check(valid_enum_value(Role::light_mode, "relay"));
+    check(valid_enum_value(Role::light_mode, "pos"));
+    check(valid_enum_value(Role::light_mode, "none"));
+    check(!valid_enum_value(Role::light_mode, "power_off"));
+    check(!valid_enum_value(Role::onoff, "relay"));
+    rejected(document(R"({"role":"relay_status","dp":14,"dpType":"bool"})", "onoff"));
+    rejected(document(R"({"role":"light_mode","dp":15,"invert":true})", "onoff"));
+}
+
 int main(int argc, char **argv)
 {
     test_valid_and_defaults();
@@ -348,6 +374,7 @@ int main(int argc, char **argv)
     test_versioned_and_split_mappings();
     test_device_dp_ids();
     test_cover_motion_mapping();
+    test_web_setting_mappings();
     if (argc == 2) {
         std::ifstream file(argv[1], std::ios::binary);
         check(static_cast<bool>(file));

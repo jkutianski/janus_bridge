@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const categoryMappings = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "profiles", "categories.json"), "utf8"))
   .map(({ categoryCode, janusProfiles = [] }) => ({ categoryCode, janusProfiles }));
+const mappingRulesDocument = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "profiles", "mapping_rules.json"), "utf8"));
 
 function loadApp(documentOverrides = {}) {
   const element = { addEventListener() {}, classList: { add() {}, remove() {} } };
@@ -66,6 +67,65 @@ test("authenticated API requests include the CSRF header and redirect on expirat
   assert.equal(request.options.headers["X-Bridge-Request"], "1");
   assert.equal(request.options.headers["Content-Type"], "application/json");
   assert.equal(redirect, "/auth");
+});
+
+test("profile settings display reported values and send explicit choices", async () => {
+  let handler;
+  const select = { value: "memory" };
+  const button = {
+    dataset: { applySetting: "relayStatus", settingDevice: "0", bridgeIndex: "4", deviceId: "switch" },
+    addEventListener: (event, fn) => { handler = fn; }
+  };
+  const context = loadApp({
+    querySelectorAll: selector => selector === "[data-apply-setting]" ? [button] : [],
+    querySelector: () => select
+  });
+  context.device = { index: 4, name: "Switch", ip: "192.0.2.1", id: "switch",
+    type: "onoff", connected: true, relayStatus: { command: true, value: "off" },
+    lightMode: { command: true, value: null } };
+  const html = vm.runInContext("deviceCard(device, 0)", context);
+  assert.match(html, /Power restoration/);
+  assert.match(html, /Reported: <strong>Off<\/strong>/);
+  assert.match(html, /Indicator light/);
+  assert.match(html, /Reported: <strong>Unknown<\/strong>/);
+  assert.match(html, /<option value="pos">Inverse relay<\/option>/);
+  vm.runInContext("devices = [device]; bindDeviceActions()", context);
+  let request;
+  context.fetch = async (url, options) => {
+    request = { url, body: JSON.parse(options.body) };
+    return { ok: true };
+  };
+  context.loadRealData = async () => true;
+  context.renderAll = () => {};
+  for (const [value, label] of [["off", "Off"], ["on", "On"], ["memory", "Previous state"]]) {
+    context.device.relayStatus.value = value;
+    const card = vm.runInContext("deviceCard(device, 0)", context);
+    assert.ok(card.includes(`Reported: <strong>${label}</strong>`));
+    assert.ok(card.includes(`<option value="${value}">${label}</option>`));
+    select.value = value;
+    await handler();
+    assert.deepEqual(request, { url: "/api/devices/4/settings",
+      body: { id: "switch", setting: "relayStatus", value } });
+  }
+});
+
+test("pending profile setting survives a card refresh", () => {
+  let onChange;
+  const select = {
+    dataset: { setting: "lightMode", settingDevice: "0", bridgeIndex: "3", deviceId: "switch" },
+    value: "pos",
+    addEventListener: (event, fn) => { onChange = fn; }
+  };
+  const context = loadApp({
+    querySelectorAll: selector => selector === "[data-setting]" ? [select] : []
+  });
+  context.device = { index: 3, name: "Switch", ip: "192.0.2.1", id: "switch",
+    type: "onoff", connected: true, lightMode: { command: true, value: "relay" } };
+  vm.runInContext("devices = [device]; bindDeviceActions()", context);
+  onChange();
+  const html = vm.runInContext("deviceCard(device, 0)", context);
+  assert.match(html, /value="pos" selected/);
+  assert.match(html, /Reported: <strong>Follows relay<\/strong>/);
 });
 
 test("firmware version from status is displayed safely beside Janus", async () => {
@@ -464,7 +524,7 @@ function loadOta() {
   return { context, status, input, button, overlay, overlayStatus, body };
 }
 
-test("Firmware navigation opens a separate page and preserves the OTA form on refresh", async () => {
+test("System navigation opens a separate page and preserves the OTA form on refresh", async () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
   assert.match(html, /data-page="firmware"/);
   assert.match(html, /id="firmware-page" class="page"/);
@@ -476,7 +536,7 @@ test("Firmware navigation opens a separate page and preserves the OTA form on re
   });
   let navigate;
   const nav = {
-    dataset: { page: "firmware" }, textContent: "⬆ Firmware", classList: classes(),
+    dataset: { page: "firmware" }, textContent: "system_update_alt System", classList: classes(),
     addEventListener: (_event, handler) => { navigate = handler; }
   };
   const firmwarePage = { innerHTML: "", classList: classes() };
@@ -522,7 +582,7 @@ test("Firmware navigation opens a separate page and preserves the OTA form on re
   navigate();
   assert.equal(firmwarePage.classList.active, true);
   assert.equal(diagnosticsPage.classList.active, false);
-  assert.equal(title.textContent, "Firmware");
+  assert.equal(title.textContent, "System");
 
   input.files = [{ name: "update.bin", size: 1024 }];
   status.textContent = "Upload in progress";
@@ -547,7 +607,10 @@ test("OTA upload sends the selected firmware with authorization headers", async 
   assert.equal(input.disabled, false);
   const file = { name: "firmware.bin", size: 1024 };
   input.files = [file];
+  let confirmation;
+  context.window.confirm = message => { confirmation = message; return true; };
   await vm.runInContext("uploadFirmware({ preventDefault() {} })", context);
+  assert.match(confirmation, /erase saved devices even after rollback/i);
   assert.equal(requests[1].url, "/api/ota");
   assert.equal(requests[1].options.method, "POST");
   assert.equal(requests[1].options.headers["Content-Type"], "application/octet-stream");
@@ -697,6 +760,32 @@ test("power state distinguishes on, off, unknown and disconnected", () => {
   }
 });
 
+test("device card meta row stays above fixed-bottom actions", () => {
+  const context = loadApp();
+  context.device = {
+    name: "IW100", ip: "192.0.2.1", id: "iw100", type: "onoff",
+    connected: true, dpCount: 2, version: "3.5"
+  };
+  const card = vm.runInContext("deviceCard(device, 0)", context);
+  assert.ok(card.indexOf("device-card-meta") < card.indexOf("device-card-actions"));
+  const css = fs.readFileSync(path.join(__dirname, "..", "web", "styles.css"), "utf8");
+  assert.match(css, /\.device-card\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s);
+  assert.match(css, /\.device-card-meta\s*\{[^}]*margin:\s*auto 0 16px;/s);
+});
+
+test("device cards use requested Material Symbols icons", () => {
+  const context = loadApp();
+  for (const [type, icon] of [
+    ["onoff", "lightbulb"], ["outlet", "outlet"], ["dimmable", "brightness_6"],
+    ["rgb", "palette"], ["cover", "roller_shades"], ["sensor", "window_sensor"]
+  ]) {
+    context.device = { name: "Device", ip: "192.0.2.1", id: "device",
+      type, connected: true, dpCount: 1, version: "3.4" };
+    assert.match(vm.runInContext("deviceCard(device, 0)", context),
+      new RegExp(`material-symbols-outlined[^>]*>${icon}</span>`));
+  }
+});
+
 test("light and outlet cards and dashboard show the reported state", () => {
   const context = loadApp();
   context.device = {
@@ -713,6 +802,18 @@ test("light and outlet cards and dashboard show the reported state", () => {
   }
   context.device.type = "sensor";
   assert.doesNotMatch(vm.runInContext("deviceCard(device, 0)", context), /device-power-state/);
+});
+
+test("Overview uses requested Material Symbols stat icons", () => {
+  const dashboard = { innerHTML: "" };
+  const context = loadApp({
+    getElementById: id => id === "dashboard-page" ? dashboard : { addEventListener() {} }
+  });
+  context.devices = [{ index: 0, name: "Device", ip: "192.0.2.1", type: "onoff", dpCount: 1, connected: true }];
+  vm.runInContext("renderDashboard()", context);
+  for (const icon of ["home_iot_device", "wifi_tethering", "matter", "memory_alt", "storage", "database"]) {
+    assert.match(dashboard.innerHTML, new RegExp(`stat-icon material-symbols-outlined[^>]*>${icon}</span>`));
+  }
 });
 
 test("Overview shows device and endpoint counts without remaining capacity labels", () => {
@@ -735,65 +836,20 @@ test("Overview shows device and endpoint counts without remaining capacity label
   }
 });
 
-test("profiled devices group their DPs in one endpoint without changing manual devices", () => {
+test("mapped devices group brightness with the switch without changing manual devices", () => {
   const page = { innerHTML: "" };
   const context = loadApp({
     getElementById: id => id === "endpoints-page" ? page : { addEventListener() {} }
   });
   vm.runInContext(`devices = [
-    { name: "Dimmer", profile: "dimmer_1_2", type: "dimmable", dpCount: 2, dpIds: [1, 2] },
+    { name: "Dimmer", mappings: [{ dp: 1, role: "onoff" }, { dp: 2, role: "level" }],
+      type: "dimmable", dpCount: 2, dpIds: [1, 2] },
     { name: "Legacy", type: "onoff", dpCount: 2, dpIds: [3, 4] }
   ]; renderEndpoints()`, context);
   assert.equal(vm.runInContext("endpointCount()", context), 3);
   assert.match(page.innerHTML, /3 active endpoints/);
   assert.match(page.innerHTML, /DP 1, DP 2/);
   assert.equal((page.innerHTML.match(/<tr>/g) || []).length, 4);
-});
-
-test("selecting a DP profile locks and fills its mapping", () => {
-  const elements = {
-    "device-profile": { value: "dimmer_1_2", addEventListener() {} },
-    "device-type": {}, "device-dp-count": {}, "device-dp-ids": {}
-  };
-  const context = loadApp({
-    getElementById: id => elements[id] || { addEventListener() {}, classList: { add() {}, remove() {} } }
-  });
-  vm.runInContext(`deviceProfiles = [{
-    id: "dimmer_1_2", type: "dimmable", dpIds: [1, 2]
-  }]; updateDeviceProfile()`, context);
-  assert.equal(elements["device-type"].value, "dimmable");
-  assert.equal(elements["device-dp-count"].value, "2");
-  assert.equal(elements["device-dp-ids"].value, "1,2");
-  assert.equal(elements["device-type"].disabled, true);
-  elements["device-profile"].value = "";
-  vm.runInContext("updateDeviceProfile()", context);
-  assert.equal(elements["device-type"].disabled, false);
-  assert.equal(elements["device-dp-ids"].disabled, false);
-});
-
-test("partial RGB profiles show their actual Matter type and color limitation", () => {
-  const page = { innerHTML: "" };
-  const elements = {
-    "endpoints-page": page,
-    "device-profile": { value: "rgb_1_2", addEventListener() {} },
-    "device-profile-help": {}, "device-type": {}, "device-dp-count": {}, "device-dp-ids": {}
-  };
-  const context = loadApp({
-    getElementById: id => elements[id] || { addEventListener() {}, classList: { add() {}, remove() {} } }
-  });
-  vm.runInContext(`devices = [{
-    id: "rgb", name: "RGB", ip: "192.0.2.1", profile: "rgb_1_2",
-    type: "rgb", matterType: "dimmable", supportLevel: "partial", dpCount: 2, dpIds: [1, 2]
-  }];
-  deviceProfiles = [{
-    id: "rgb_1_2", type: "rgb", matterType: "dimmable",
-    supportLevel: "partial", dpIds: [1, 2]
-  }];
-  renderEndpoints(); updateDeviceProfile()`, context);
-  assert.match(page.innerHTML, /Dimmable light/);
-  assert.match(page.innerHTML, /color is not translated/);
-  assert.match(vm.runInContext("deviceCard(devices[0], 0)", context), /color is not translated/);
-  assert.match(elements["device-profile-help"].textContent, /color is not translated/);
 });
 
 test("OLED settings load and save a validated timeout", async () => {
@@ -1763,21 +1819,363 @@ function loadImport() {
   const context = loadApp({ getElementById: element, body: element("body") });
   context.fetch = async url => ({
     ok: true, json: async () => url === "/api/devices" ? { devices: [] }
-      : url === "/api/profiles" ? { profiles: [] } : url === "/api/categories" ? categoryMappings : {}
+      : url === "/api/profiles" ? { profiles: [] } : url === "/api/categories" ? categoryMappings
+        : url === "/api/mapping-rules" ? mappingRulesDocument : {}
   });
   return { context, element };
 }
 
+test("mapping preview resolves Sica rules, multiple channels, and metadata mismatches", () => {
+  const context = loadApp();
+  context.ruleDocument = JSON.parse(fs.readFileSync(
+    path.join(__dirname, "..", "profiles", "mapping_rules.json"), "utf8"));
+  context.entries = [{
+    name: "Sica", category: "kg", product_id: "zrzxqyrpiatlbu56",
+    mapping: {
+      1: { code: "switch_1", type: "Boolean", values: {} },
+      2: { code: "switch_2", type: "Boolean", values: {} },
+      7: { code: "countdown_1", type: "Integer", values: {} },
+      14: { code: "relay_status", type: "Enum", values: { range: ["power_off", "power_on", "last"] } },
+      15: { code: "light_mode", type: "Enum", values: { range: ["relay", "pos", "none"] } }
+    }
+  }];
+  const [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.equal(device.matterCount, 2);
+  assert.equal(device.mappings[0].rule.id, "switch_onoff");
+  assert.equal(device.mappings[1].rule.id, "switch_onoff");
+  assert.equal(device.mappings[2].error, "No matching rule");
+  assert.equal(device.mappings[3].rule.values.previous, "memory");
+  assert.equal(device.mappings[3].mismatch, true);
+  assert.equal(device.mappings[4].rule.values.inverse_relay, "pos");
+  assert.equal(device.mappings[4].mismatch, false);
+  delete context.entries[0].mapping[15].values.range;
+  const [withoutRange] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.match(withoutRange.mappings[4].rangeWarning, /unavailable/);
+  delete context.entries[0].product_id;
+  const [withoutProduct] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.equal(withoutProduct.mappings[3].rule.id, "relay_status_onoff");
+});
+
+test("mapping preview recognizes a light switch and brightness range", () => {
+  const context = loadApp();
+  context.ruleDocument = JSON.parse(fs.readFileSync(
+    path.join(__dirname, "..", "profiles", "mapping_rules.json"), "utf8"));
+  context.entries = [{
+    category: "dj", product_id: "wnqaw70uBCsDqgZT",
+    mapping: {
+      1: { code: "switch_led", type: "Boolean", values: {} },
+      3: { code: "bright_value", type: "Integer", values: { min: 25, max: 255, scale: 0, step: 1 } }
+    }
+  }];
+  let [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.equal(device.mappings[0].rule.id, "light_switch");
+  assert.equal(device.mappings[1].rule.role, "level");
+  assert.equal(device.mappings[1].rule.values.min, 25);
+  assert.equal(device.mappings[1].rule.values.max, 255);
+  assert.equal(device.mappings[1].rangeWarning, "");
+  assert.equal(device.matterCount, 1);
+  assert.equal(device.levelCount, 1);
+  context.entries[0].mapping[3].values.max = 1000;
+  [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.match(device.mappings[1].rangeWarning, /differs/);
+  delete context.entries[0].mapping[3].values.step;
+  [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.match(device.mappings[1].rangeWarning, /incomplete/);
+  context.entries[0].product_id = "another-product";
+  [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(ruleDocument))", context);
+  assert.equal(device.mappings[1].rule.id, "dimmer");
+});
+
+test("mapping preview prioritizes specific rules and reports equal priority conflicts", () => {
+  const context = loadApp();
+  context.data = { schemaVersion: 1, rules: [
+    { id: "general", match: { codePattern: "^switch_[0-9]+$", type: "Boolean" },
+      role: "onoff", target: "matter", values: { on: true, off: false } },
+    { id: "specific", match: { product_id: "product", codePattern: "^switch_1$", type: "Boolean" },
+      role: "onoff", target: "matter", values: { on: false, off: true } }
+  ] };
+  context.entries = [{ product_id: "product", mapping: { 1: { code: "switch_1", type: "Boolean" } } }];
+  let [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(data))", context);
+  assert.equal(device.mappings[0].rule.id, "specific");
+  assert.deepEqual(Array.from(device.mappings[0].matches, match => [match.rule.id, match.priority]),
+    [["general", "Alternative"], ["specific", "Preferred"]]);
+  context.data.rules.push({ ...context.data.rules[1], id: "tie" });
+  [device] = vm.runInContext("previewMappingRules(entries, compileMappingRules(data))", context);
+  assert.equal(device.mappings[0].error, "Ambiguous rules; review required");
+  assert.deepEqual(Array.from(device.mappings[0].matches, match => match.priority),
+    ["Alternative", "Ambiguous", "Ambiguous"]);
+  context.device = device;
+  const html = vm.runInContext("renderMappingResults(device)", context);
+  assert.match(html, /Alternative: onoff -> matter \(general\)/);
+  assert.match(html, /Ambiguous: onoff -> matter \(specific\)/);
+  assert.match(html, /Ambiguous: onoff -> matter \(tie\)/);
+  context.data.rules[0].match.typo = "unexpected";
+  assert.throws(() => vm.runInContext("compileMappingRules(data)", context), /Invalid mapping rule/);
+});
+
+test("mapping preview rejects invalid brightness ranges", () => {
+  const context = loadApp();
+  context.data = { schemaVersion: 1, rules: [{
+    id: "level", match: { type: "Integer" }, role: "level", target: "matter",
+    values: { min: 25, max: 25, scale: 0, step: 1 }
+  }] };
+  assert.throws(() => vm.runInContext("compileMappingRules(data)", context), /Invalid mapping rule/);
+  context.data.rules[0].values.max = 255;
+  context.data.rules[0].values.step = 0;
+  assert.throws(() => vm.runInContext("compileMappingRules(data)", context), /Invalid mapping rule/);
+});
+
+test("import and edit expose configurable Matter types", async () => {
+  const { context, element } = loadImport();
+  context.file = { size: 100, text: async () => JSON.stringify([{
+    id: "socket", name: "Socket", key: "0123456789abcdef",
+    ip: "192.0.2.1", version: "3.4", category: "cz",
+    mapping: { 1: { code: "switch_1", type: "Boolean" } }
+  }]) };
+  await vm.runInContext("startTinyTuyaImport(file)", context);
+  const html = element("import-items").innerHTML;
+  assert.match(html, /Matter type/);
+  assert.match(html, /data-import-type/);
+
+  const editHtml = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+  assert.match(editHtml, /id="device-type"/);
+});
+
+test("static web assets use revalidation and HTML stays uncached", () => {
+  const server = fs.readFileSync(path.join(__dirname, "..", "main", "web_server.cpp"), "utf8");
+  const auth = fs.readFileSync(path.join(__dirname, "..", "main", "web_auth.cpp"), "utf8");
+  const assets = fs.readFileSync(path.join(__dirname, "..", "main", "web_assets.cpp"), "utf8");
+  const cmake = fs.readFileSync(path.join(__dirname, "..", "main", "CMakeLists.txt"), "utf8");
+  assert.match(server, /send_embedded_asset/);
+  assert.match(auth, /send_embedded_asset/);
+  assert.doesNotMatch(server, /uint32_t hash = 2166136261/);
+  assert.doesNotMatch(auth, /static esp_err_t send_asset/);
+  assert.match(assets, /public, max-age=86400, must-revalidate/);
+  assert.match(assets, /304 Not Modified/);
+  assert.match(assets, /Cache-Control", "no-cache/);
+  assert.match(assets, /Accept-Encoding/);
+  assert.match(assets, /Content-Encoding", "gzip/);
+  assert.match(assets, /body_end - body_start/);
+  assert.match(cmake, /WEB_GZIP_ASSETS/);
+  assert.match(cmake, /gzip_web_asset\.py/);
+});
+
+test("navigation uses requested Material Symbols icons", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+  for (const icon of [
+    "dashboard", "devices_other", "account_tree", "wifi", "matter",
+    "troubleshoot", "settings", "system_update_alt"
+  ]) {
+    assert.match(html, new RegExp(`class="nav-icon material-symbols-outlined"[^>]*>${icon}</span>`));
+  }
+  assert.match(html, /fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined/);
+  assert.match(html, /<span class="nav-label">Overview<\/span>/);
+  assert.match(html, /<span class="nav-label">Devices<\/span>/);
+  assert.match(html, /<span class="nav-label">System<\/span>/);
+  assert.doesNotMatch(html, /<span class="nav-label">Firmware<\/span>/);
+});
+
+test("device toolbar keeps import and export without a mapping preview button", () => {
+  const { context, element } = loadImport();
+  vm.runInContext("renderDevices()", context);
+  const html = element("devices-page").innerHTML;
+  assert.match(html, /Import devices\.json/);
+  assert.match(html, /Export devices\.json/);
+  assert.doesNotMatch(html, /Preview mapping rules/i);
+});
+
+test("import selects mapping rules by DP and omits unmatched mappings", async () => {
+  const { context, element } = loadImport();
+  context.file = { size: 100, text: async () => JSON.stringify([{
+    id: "sica", name: "Sica", key: "0123456789abcdef", ip: "192.0.2.1",
+    version: "3.5", category: "kg", product_id: "zrzxqyrpiatlbu56",
+    mapping: {
+      1: { code: "switch_1", type: "Boolean", values: {} },
+      7: { code: "countdown_1", type: "Integer", values: {} },
+      14: { code: "relay_status", type: "Enum", values: { range: ["power_off", "power_on", "last"] } },
+      15: { code: "light_mode", type: "Enum", values: { range: ["relay", "pos", "none"] } }
+    }
+  }]) };
+  await vm.runInContext("startTinyTuyaImport(file)", context);
+  const html = element("import-items").innerHTML;
+  assert.match(html, /class="import-mapping-table"/);
+  assert.match(html, /<th>Enable<\/th><th>DP<\/th><th>Device Code<\/th><th>Target<\/th><th>Values<\/th>/);
+  assert.match(html, /<td>1<\/td>\s*<td>switch_1<\/td>\s*<td>matter \(switch_onoff\)<\/td>/);
+  assert.match(html, /<td>14<\/td>\s*<td>relay_status<\/td>\s*<td>web \(relay_status[^)]*\)<\/td>/);
+  assert.match(html, /<td>15<\/td>\s*<td>light_mode<\/td>\s*<td>web \(light_mode\)<\/td>/);
+  assert.match(html, /<td>7<\/td>\s*<td>countdown_1<\/td>\s*<td>none<\/td>\s*<td><\/td>/);
+  assert.doesNotMatch(html, /DP profile/);
+  const controls = [0, 1, 2].map(index => ({ checked: true, dataset: { importMapping: String(index) } }));
+  const row = {
+    dataset: { importIndex: "0" },
+    querySelector: selector => selector === "[data-import-selected]" ? { checked: true } : null,
+    querySelectorAll: selector => selector === "[data-import-mapping]" ? controls : []
+  };
+  context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? [row] : [];
+  let saved;
+  context.postDevice = async device => { saved = device; return { ok: true, connected: true }; };
+  context.loadRealData = async () => true;
+  context.renderAll = () => {};
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.deepEqual(Array.from(saved.dpIds), [1, 14, 15]);
+  assert.equal(saved.mappings[1].values.previous, "memory");
+  assert.equal(Object.hasOwn(saved, "profile"), false);
+});
+
+test("import submits only checked DPs and requires the switch", async () => {
+  const { context } = loadImport();
+  const controls = [
+    { checked: false, dataset: { importMapping: "0" } },
+    { checked: true, dataset: { importMapping: "1" } },
+    { checked: false, dataset: { importMapping: "2" } }
+  ];
+  const row = {
+    dataset: { importIndex: "0" },
+    querySelector: () => ({ checked: true }),
+    querySelectorAll: () => controls
+  };
+  context.document.querySelectorAll = () => [row];
+  context.session = { items: [{
+    id: "device", name: "Device", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4",
+    resolvedMappings: [
+      { dp: 1, role: "onoff", values: { on: true, off: false } },
+      { dp: 2, role: "level", values: { min: 25, max: 255, scale: 0, step: 1 } },
+      { dp: 14, role: "relay_status", values: { off: "off", on: "on", previous: "memory" } }
+    ]
+  }], messages: [], skipped: 0, running: false };
+  vm.runInContext("importSession = session", context);
+  const saved = [];
+  context.postDevice = async device => { saved.push(device); return { ok: true, connected: true }; };
+  context.loadRealData = async () => true;
+  context.renderAll = () => {};
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.equal(saved.length, 0);
+  controls[0].checked = true;
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.deepEqual(Array.from(saved[0].dpIds), [1, 2]);
+  assert.deepEqual(Array.from(saved[0].mappings, mapping => mapping.role), ["onoff", "level"]);
+});
+
+test("restoring a manual device preserves its type and DPs without adding mappings", async () => {
+  const { context } = loadImport();
+  const row = {
+    dataset: { importIndex: "0" },
+    querySelector: () => ({ checked: true }),
+    querySelectorAll: () => []
+  };
+  context.document.querySelectorAll = () => [row];
+  context.session = { items: [{
+    id: "device", name: "Device", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4",
+    type: "outlet", dpIds: [1, 3], resolvedMappings: []
+  }], messages: [], skipped: 0, running: false };
+  vm.runInContext("importSession = session", context);
+  let saved;
+  context.postDevice = async device => { saved = device; return { ok: true, connected: true }; };
+  context.loadRealData = async () => true;
+  context.renderAll = () => {};
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.equal(saved.type, "outlet");
+  assert.deepEqual(Array.from(saved.dpIds), [1, 3]);
+  assert.equal(Object.hasOwn(saved, "mappings"), false);
+});
+
+test("edit mapping table restores complete onoff values", () => {
+  const editor = {
+    hidden: true,
+    innerHTML: "",
+    replaceChildren() { this.innerHTML = ""; },
+    querySelectorAll: () => []
+  };
+  const context = loadApp();
+  const getElementById = context.document.getElementById;
+  context.document.getElementById = id => id === "device-mapping-editor"
+    ? editor : getElementById(id);
+  context.device = {
+    mappings: [{ dp: 1, role: "onoff", values: { on: true, off: false } }]
+  };
+  vm.runInContext("renderDeviceMappingEditor(device)", context);
+  assert.match(editor.innerHTML, /&quot;on&quot;:true,&quot;off&quot;:false/);
+});
+
+test("edit mapping table restores complete relay enum values", () => {
+  const editor = {
+    hidden: true,
+    innerHTML: "",
+    replaceChildren() { this.innerHTML = ""; },
+    querySelectorAll: () => []
+  };
+  const context = loadApp();
+  const getElementById = context.document.getElementById;
+  context.document.getElementById = id => id === "device-mapping-editor"
+    ? editor : getElementById(id);
+  context.device = {
+    mappings: [{
+      dp: 38,
+      role: "relay_status",
+      values: { off: "0", on: "1", previous: "2" }
+    }]
+  };
+  vm.runInContext("renderDeviceMappingEditor(device)", context);
+  assert.equal(editor.hidden, false);
+  assert.match(editor.innerHTML, /data-edit-mapping-values value="\{&quot;off&quot;:&quot;0&quot;,&quot;on&quot;:&quot;1&quot;,&quot;previous&quot;:&quot;2&quot;\}"/);
+});
+
+test("editable device mapping table collects DP, role and values", () => {
+  const relayRow = {
+    closest: () => relayRow,
+    querySelector: selector => ({
+      "[data-edit-mapping-enabled]": { checked: true },
+      "[data-edit-mapping-dp]": { value: "38" },
+      "[data-edit-mapping-role]": { value: "relay_status" },
+      "[data-edit-mapping-values]": { value: '{"off":"0","on":"1","previous":"2"}' }
+    })[selector]
+  };
+  const onoffRow = {
+    closest: () => onoffRow,
+    querySelector: selector => ({
+      "[data-edit-mapping-enabled]": { checked: true },
+      "[data-edit-mapping-dp]": { value: "1" },
+      "[data-edit-mapping-role]": { value: "onoff" },
+      "[data-edit-mapping-values]": { value: '{"on":true,"off":false}' }
+    })[selector]
+  };
+  const editor = { hidden: false, querySelectorAll: () => [onoffRow, relayRow] };
+  const context = loadApp();
+  const getElementById = context.document.getElementById;
+  context.document.getElementById = id => id === "device-mapping-editor"
+    ? editor : getElementById(id);
+  const result = vm.runInContext("collectEditableDeviceMappings()", context);
+  assert.deepEqual(Array.from(result.dpIds), [1, 38]);
+  const relay = Array.from(result.mappings).find(mapping => mapping.role === "relay_status");
+  assert.equal(relay.values.on, "1");
+});
+
+test("brightness associates only with an unambiguous switch", () => {
+  const context = loadApp();
+  context.rules = mappingRulesDocument;
+  context.entries = [{
+    category: "dj", product_id: "wnqaw70uBCsDqgZT",
+    mapping: {
+      1: { code: "switch_led", type: "Boolean" },
+      3: { code: "bright_value", type: "Integer", values: { min: 25, max: 255, scale: 0, step: 1 } }
+    }
+  }];
+  const result = vm.runInContext("selectedRuleMappings(previewMappingRules(entries, compileMappingRules(rules))[0])", context);
+  assert.deepEqual(Array.from(result, item => item.role), ["onoff", "level"]);
+  context.entries[0].mapping[2] = { code: "switch_1", type: "Boolean" };
+  const ambiguous = vm.runInContext("selectedRuleMappings(previewMappingRules(entries, compileMappingRules(rules))[0])", context);
+  assert.deepEqual(Array.from(ambiguous, item => item.role), ["onoff", "onoff"]);
+});
+
 test("device export downloads a restorable file with local keys after confirmation", async () => {
   const { context, element } = loadImport();
-  const profiles = [{ id: "dimmer_1_2", name: "Dimmer", type: "dimmable",
-    fingerprint: 12345, dpIds: [1, 2] }];
   const entries = [
     { id: "socket", key: "0123456789abcdef", name: "Socket", ip: "192.0.2.1",
-      version: "3.4", janus: { schemaVersion: 1, type: "outlet", profile: "", dpIds: [1, 3] } },
+      version: "3.4", janus: { schemaVersion: 1, type: "outlet", dpIds: [1, 3] } },
     { id: "light", key: "fedcba9876543210", name: "Light", ip: "192.0.2.2",
-      version: "3.5", janus: { schemaVersion: 1, type: "dimmable", profile: "dimmer_1_2",
-        profileFingerprint: 12345, dpIds: [1, 2] } }
+      version: "3.5", janus: { schemaVersion: 1, type: "dimmable", dpIds: [1, 2],
+        mappings: [{ dp: 1, role: "onoff", values: { on: true, off: false } },
+          { dp: 2, role: "level", values: { min: 25, max: 255, scale: 0, step: 1 } }] } }
   ];
   let confirmed = false;
   let confirmation;
@@ -1793,7 +2191,7 @@ test("device export downloads a restorable file with local keys after confirmati
   });
   context.fetch = async (url, options) => {
     requests.push({ url, options });
-    return { ok: true, json: async () => url === "/api/profiles" ? { profiles } : entries };
+    return { ok: true, json: async () => entries };
   };
   await vm.runInContext("exportDevices()", context);
   assert.match(confirmation, /unencrypted.*local keys/i);
@@ -1810,13 +2208,12 @@ test("device export downloads a restorable file with local keys after confirmati
 
   context.file = { size: blob.size, text: () => blob.text() };
   context.fetch = async url => ({ ok: true, json: async () =>
-    url === "/api/profiles" ? { profiles } : url === "/api/devices" ? { devices: [] }
-      : url === "/api/categories" ? categoryMappings : {} });
+    url === "/api/devices" ? { devices: [] }
+      : url === "/api/mapping-rules" ? mappingRulesDocument : {} });
   await vm.runInContext("startTinyTuyaImport(file)", context);
   const html = element("import-items").innerHTML;
-  assert.match(html, /value="outlet" selected/);
-  assert.match(html, /data-import-dps value="1,3"/);
-  assert.match(html, /value="dimmer_1_2" selected/);
+  assert.match(html, /Manual configuration: outlet, DPs 1, 3/);
+  assert.match(html, /Manual configuration: dimmable, DPs 1, 2/);
   const imported = vm.runInContext("importSession.items", context);
   assert.equal(imported[0].key, entries[0].key);
   assert.equal(imported[1].key, entries[1].key);
@@ -1849,7 +2246,7 @@ test("Janus import rejects unavailable or changed profiles instead of altering m
   context.profiles = [{ id: "dimmer", type: "dimmable", fingerprint: 11, dpIds: [1, 2] }];
   const plan = vm.runInContext("collectTinyTuyaDevices(entries, [], profiles)", context);
   assert.equal(plan.items.length, 0);
-  assert.match(plan.messages[0], /profile is unavailable or has changed/);
+  assert.match(plan.messages[0], /profiles are no longer supported/);
 });
 
 test("import reads a selected device file and reaches the review", async () => {
@@ -1859,22 +2256,83 @@ test("import reads a selected device file and reaches the review", async () => {
       url === "/api/profiles" ? { profiles: [{
         id: "outlet_dp1", name: "Outlet DP 1", type: "outlet", dpIds: [1],
         mappings: [{ role: "onoff", dp: 1, report: true, command: true }]
-      }] } : url === "/api/categories" ? categoryMappings : {}
+      }] } : url === "/api/categories" ? categoryMappings : url === "/api/mapping-rules" ? mappingRulesDocument : {}
   });
   context.file = {
     size: 100,
     text: async () => JSON.stringify([{
       id: "socket", name: "Socket", key: "0123456789abcdef",
       ip: "192.0.2.1", version: "3.4", category: "cz",
-      mapping: { 1: { code: "switch", type: "Boolean" } }
+      mapping: { 1: { code: "switch_1", type: "Boolean" } }
     }])
   };
   await vm.runInContext("startTinyTuyaImport(file)", context);
   assert.match(element("import-status").textContent, /1 to review/);
   assert.match(element("import-items").innerHTML, /Socket/);
-  assert.match(element("import-items").innerHTML, /Outlet DP 1 — possible match/);
-  assert.match(element("import-items").innerHTML, /value="outlet_dp1" selected/);
+  assert.match(element("import-items").innerHTML, /<th>Enable<\/th>/);
+  assert.match(element("import-items").innerHTML, /<td>1<\/td>\s*<td>switch_1<\/td>/);
   assert.equal(element("import-submit").disabled, false);
+});
+
+test("import reviews matching rules and applies the preferred mappings", async () => {
+  const { context, element } = loadImport();
+  const defaultFetch = context.fetch;
+  const rules = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "profiles", "mapping_rules.json"), "utf8"));
+  rules.rules.push({
+    id: "specific_switch", match: { product_id: "zrzxqyrpiatlbu56",
+      codePattern: "^switch_1$", type: "Boolean" },
+    role: "onoff", target: "matter", values: { on: true, off: false }
+  });
+  context.fetch = async (url, options) => url === "/api/mapping-rules"
+    ? { ok: true, json: async () => rules } : defaultFetch(url, options);
+  context.file = { size: 100, text: async () => JSON.stringify([{
+    id: "switch", name: "<Sica>", key: "0123456789abcdef",
+    ip: "192.0.2.1", version: "3.5", category: "kg", product_id: "zrzxqyrpiatlbu56",
+    mapping: {
+      1: { code: "switch_1", type: "Boolean" },
+      14: { code: "relay_status", type: "Enum", values: { range: ["power_off", "power_on", "last"] } },
+      15: { code: "light_mode", type: "Enum", values: { range: ["relay", "pos", "none"] } }
+    }
+  }]) };
+  await vm.runInContext("startTinyTuyaImport(file)", context);
+  const html = element("import-items").innerHTML;
+  assert.match(html, /&lt;Sica&gt;/);
+  assert.match(html, /<td>matter \(specific_switch\)<\/td>/);
+  assert.match(html, /<td>matter \(specific_switch\)<\/td>/);
+  assert.match(html, /<td>web \(relay_status[^)]*\)<\/td>/);
+  assert.match(html, /<td>web \(light_mode\)<\/td>/);
+  assert.match(html, /Range differs; verify locally/);
+  assert.doesNotMatch(html, /0123456789abcdef/);
+
+  const row = { dataset: { importIndex: "0" },
+    querySelector: selector => selector === "[data-import-selected]" ? { checked: true } : null,
+    querySelectorAll: () => [0, 1, 2].map(index => ({ checked: true, dataset: { importMapping: String(index) } })) };
+  context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? [row] : [];
+  let saved;
+  context.postDevice = async device => { saved = device; return { ok: true, connected: true }; };
+  context.loadRealData = async () => true;
+  context.renderAll = () => {};
+  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
+  assert.equal(Object.hasOwn(saved, "profile"), false);
+  assert.deepEqual(Array.from(saved.dpIds), [1, 14, 15]);
+  assert.equal(saved.mappings[1].values.previous, "memory");
+  assert.equal(Object.prototype.hasOwnProperty.call(saved, "rulePreview"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(saved, "mapping"), false);
+});
+
+test("import stops when mapping rules are unavailable", async () => {
+  const { context, element } = loadImport();
+  const defaultFetch = context.fetch;
+  context.console = { warn() {} };
+  context.fetch = async (url, options) => url === "/api/mapping-rules"
+    ? { ok: false, status: 503 } : defaultFetch(url, options);
+  context.file = { size: 100, text: async () => JSON.stringify([{
+    id: "switch", name: "Switch", key: "0123456789abcdef",
+    ip: "192.0.2.1", version: "3.5", mapping: { 1: { code: "switch_1", type: "Boolean" } }
+  }]) };
+  await vm.runInContext("startTinyTuyaImport(file)", context);
+  assert.match(element("import-status").textContent, /Unable to load mapping rules/);
+  assert.equal(element("import-submit").disabled, true);
 });
 
 test("import retains missing network data for review without starting LAN discovery", async () => {
@@ -1888,9 +2346,12 @@ test("import retains missing network data for review without starting LAN discov
   context.file = {
     size: 200,
     text: async () => JSON.stringify([
-      { id: "complete", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.5" },
-      { id: "missing-ip", key: "0123456789abcdef", version: "3.5" },
-      { id: "missing-version", key: "0123456789abcdef", ip: "192.0.2.2" }
+      { id: "complete", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.5",
+        mapping: { 1: { code: "switch_1", type: "Boolean" } } },
+      { id: "missing-ip", key: "0123456789abcdef", version: "3.5",
+        mapping: { 1: { code: "switch_1", type: "Boolean" } } },
+      { id: "missing-version", key: "0123456789abcdef", ip: "192.0.2.2",
+        mapping: { 1: { code: "switch_1", type: "Boolean" } } }
     ])
   };
   await vm.runInContext("startTinyTuyaImport(file)", context);
@@ -1901,7 +2362,8 @@ test("import retains missing network data for review without starting LAN discov
   assert.match(element("import-items").innerHTML, /data-import-ip/);
   assert.match(element("import-items").innerHTML, /data-import-version/);
   assert.doesNotMatch(element("import-items").innerHTML, /data-import-inspect/);
-  assert.ok(requests.every(url => ["/api/devices", "/api/status", "/api/profiles", "/api/categories"].includes(url)));
+  assert.ok(requests.every(url => ["/api/devices", "/api/status", "/api/profiles", "/api/categories",
+    "/api/mapping-rules"].includes(url)));
 });
 
 test("import validates and saves manually entered network data", async () => {
@@ -1912,10 +2374,12 @@ test("import validates and saves manually entered network data", async () => {
     "[data-import-type]": { value: "onoff" },
     "[data-import-dps]": { value: "1" }
   };
-  const row = { dataset: { importIndex: "0" }, querySelector: selector => controls[selector] };
+  const row = { dataset: { importIndex: "0" }, querySelector: selector => controls[selector],
+    querySelectorAll: () => [{ checked: true, dataset: { importMapping: "0" } }] };
   context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? [row] : [];
   context.session = { items: [{ id: "device", name: "Device", key: "0123456789abcdef",
-    ip: "", version: "" }], messages: [], skipped: 0, running: false };
+    ip: "", version: "", resolvedMappings: [{ dp: 1, role: "onoff", values: { on: true, off: false } }] }],
+    messages: [], skipped: 0, running: false };
   context.row = row;
   vm.runInContext("importSession = session", context);
   const saved = [];
@@ -1950,19 +2414,21 @@ test("import reports invalid and oversized files", async () => {
 
 test("TinyTuya import skips duplicates and unsupported entries but retains missing network data", () => {
   const context = loadApp();
+  context.rules = mappingRulesDocument;
   const key = "0123456789abcdef";
+  const mapping = { 1: { code: "switch_1", type: "Boolean" } };
   context.entries = [
     { id: "existing", name: "Ya existe", key },
-    { id: "new-1", name: "Lampara", key, ip: "192.168.1.30", version: 3.5 },
+    { id: "new-1", name: "Lampara", key, mapping, ip: "192.168.1.30", version: 3.5 },
     { id: "new-1", name: "Duplicado", key, ip: "192.168.1.31", version: "3.4" },
-    { id: "new-2", name: "Interruptor", key },
-    { id: "missing", name: "Sin red", key },
+    { id: "new-2", name: "Interruptor", key, mapping },
+    { id: "missing", name: "Sin red", key, mapping },
     { id: "child", name: "Hijo", key, sub: true },
     { id: "old", name: "Antiguo", key, version: "3.2" },
     { id: "bad-key", name: "Sin clave", key: "short" }
   ];
   context.existing = [{ id: "existing" }];
-  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, existing)", context);
+  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, existing, compileMappingRules(rules))", context);
   assert.equal(context.plan.items.length, 3);
   assert.equal(context.plan.skipped, 5);
   assert.equal(context.plan.items[0].version, "3.5");
@@ -1973,6 +2439,7 @@ test("TinyTuya import skips duplicates and unsupported entries but retains missi
 
 test("TinyTuya import suggests known categories and boolean switch DPs", () => {
   const context = loadApp();
+  context.rules = mappingRulesDocument;
   const key = "0123456789abcdef";
   context.entries = [
     { id: "switch", key, category: "tdq", mapping: {
@@ -1981,225 +2448,36 @@ test("TinyTuya import suggests known categories and boolean switch DPs", () => {
       9: { code: "countdown_1", type: "Integer" },
       10: { code: "switch_type", type: "Enum" }
     } },
-    { id: "socket", key, category: "cz", mapping: { 5: { code: "switch", type: "boolean" } } },
+    { id: "socket", key, category: "cz", mapping: { 5: { code: "switch_1", type: "boolean" } } },
     { id: "light", key, category: "dj", mapping: { 20: { code: "switch_led", type: "Boolean" } } },
     { id: "unknown", key, category: "unknown", mapping: { 1: { code: "switch_1", type: "Integer" } } },
     { id: "wall-switch", key, category: "kg", mapping: { 1: { code: "switch_1", type: "Boolean" } } },
     { id: "ambient", key, category: "fwl", mapping: { 1: { code: "switch_led", type: "Boolean" } } }
   ];
-  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [])", context);
-  assert.equal(context.plan.items[0].type, "");
+  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [], compileMappingRules(rules))", context);
+  assert.equal(context.plan.items[0].type, "onoff");
   assert.deepEqual(Array.from(context.plan.items[0].dpIds), [1, 3]);
   assert.equal(context.plan.items[1].type, "outlet");
   assert.deepEqual(Array.from(context.plan.items[1].dpIds), [5]);
   assert.equal(context.plan.items[2].type, "onoff");
   assert.deepEqual(Array.from(context.plan.items[2].dpIds), [20]);
-  assert.equal(context.plan.items[3].type, "");
-  assert.equal(context.plan.items[3].dpIds.length, 0);
+  assert.equal(context.plan.items[3].type, "onoff");
+  assert.deepEqual(Array.from(context.plan.items[3].dpIds), [1]);
   assert.equal(context.plan.items[4].type, "onoff");
-  assert.deepEqual(Array.from(context.plan.items[4].dpIds), [1]);
-  assert.equal(context.plan.items[5].type, "onoff");
+  assert.equal(context.plan.skipped, 1);
 });
 
-test("TinyTuya profile suggestions require matching category, role, DP, type and direction", () => {
+test("generic rules apply regardless of category", () => {
   const context = loadApp();
-  context.profiles = [
-    { id: "outlet", type: "outlet", mappings: [{ role: "onoff", dp: 1, report: true, command: true }] },
-    { id: "light", type: "onoff", mappings: [{ role: "onoff", dp: 1, report: true, command: true }] },
-    { id: "dimmer", type: "dimmable", mappings: [
-      { role: "onoff", dp: 1, report: true, command: true },
-      { role: "level", dp: 2, report: true, command: true }
-    ] },
-    { id: "cover", type: "cover", mappings: [
-      { role: "position", dp: 1, report: false, command: true },
-      { role: "position", dp: 2, report: true, command: false }
-    ] },
-    { id: "unknown", type: "outlet" }
-  ];
-  context.categories = [
-    { categoryCode: "dj", janusProfiles: ["light", "dimmer"] },
-    { categoryCode: "cl", janusProfiles: ["cover"] }
-  ];
-  context.entry = { category: "dj", mapping: {
-    1: { code: "switch_led", type: "Boolean" },
-    2: { code: "bright_value_v2", type: "Integer" }
-  } };
-  const match = () => Array.from(vm.runInContext(
-    "matchingTinyTuyaProfiles(entry, profiles, entry.category, categories)", context));
-  assert.deepEqual(match(), ["light", "dimmer"]);
-  context.entry.mapping[2].type = "String";
-  assert.deepEqual(match(), ["light"]);
-  context.entry.mapping[1].code = "countdown";
-  assert.deepEqual(match(), []);
-  context.entry.category = "tdq";
-  context.entry.mapping[1].code = "switch_1";
-  assert.deepEqual(match(), ["outlet", "light"]);
-  context.entry = { category: "cl", mapping: {
-    1: { code: "percent_control", type: "Integer" },
-    2: { code: "percent_state", type: "Integer" }
-  } };
-  assert.deepEqual(match(), ["cover"]);
-  context.entry.mapping[2].code = "percent_control";
-  assert.deepEqual(match(), []);
-  delete context.entry.mapping;
-  assert.deepEqual(match(), []);
-});
-
-test("curtain imports suggest both percentage orientations without choosing one", () => {
-  const context = loadApp();
-  const compiled = JSON.parse(fs.readFileSync(
-    path.join(__dirname, "..", "profiles", "profiles.json"), "utf8")).profiles;
-  context.profiles = compiled.filter(profile => profile.type === "cover").map(profile => ({
-    ...profile,
-    dpIds: profile.mappings.map(mapping => mapping.dp),
-    mappings: profile.mappings.map(mapping => ({
-      ...mapping,
-      report: mapping.direction !== "command",
-      command: mapping.direction !== "report"
-    }))
-  }));
-  context.categories = categoryMappings;
-  context.entries = [{
-    id: "cover", key: "0123456789abcdef", category: "cl",
-    mapping: {
-      1: { code: "control", type: "Enum" },
-      2: { code: "percent_control", type: "Integer" },
-      3: { code: "percent_state", type: "Integer" }
-    }
-  }];
-  const plan = vm.runInContext("collectTinyTuyaDevices(entries, [], profiles, categories)", context);
-  assert.equal(plan.items[0].automaticProfile, "");
-  assert.deepEqual(Array.from(plan.items[0].suggestedProfiles),
-    ["cover_123_open", "cover_123_close"]);
-  context.entries[0].mapping[1].type = "Integer";
-  const invalid = vm.runInContext("collectTinyTuyaDevices(entries, [], profiles, categories)", context);
-  assert.deepEqual(Array.from(invalid.items[0].suggestedProfiles), []);
-});
-
-test("import selects a profile by category only when exactly one exists and Janus metadata is absent", () => {
-  const context = loadApp();
-  const key = "0123456789abcdef";
-  context.profiles = [
-    { id: "outlet", type: "outlet", dpIds: [1], fingerprint: 42 },
-    { id: "light", type: "onoff", dpIds: [1] },
-    { id: "dimmer", type: "dimmable", dpIds: [1, 2] }
-  ];
-  context.categories = [
-    { categoryCode: "cz", janusProfiles: ["outlet"] },
-    { categoryCode: "dj", janusProfiles: ["light", "dimmer"] },
-    { categoryCode: "mcs", janusProfiles: [] }
-  ];
-  context.entries = [
-    { id: "unique", key, category: " CZ ", mapping: { 5: { code: "switch", type: "Boolean" } } },
-    { id: "multiple", key, category: "dj" },
-    { id: "none", key, category: "mcs" },
-    { id: "unknown", key, category: "unknown" },
-    { id: "absent", key },
-    { id: "manual", key, name: "Manual", category: "cz",
-      janus: { schemaVersion: 1, type: "outlet", profile: "", dpIds: [5] } },
-    { id: "saved", key, name: "Saved", category: "kg",
-      janus: { schemaVersion: 1, type: "outlet", profile: "outlet", profileFingerprint: 42, dpIds: [1] } },
-    { id: "invalid", key, category: "cz", janus: null }
-  ];
-  const plan = vm.runInContext("collectTinyTuyaDevices(entries, [], profiles, categories)", context);
-  assert.deepEqual(Array.from(plan.items, item => item.automaticProfile),
-    ["outlet", "", "", "", "", undefined, undefined]);
-  assert.equal(plan.items[5].savedProfile, "");
-  assert.deepEqual(Array.from(plan.items[5].dpIds), [5]);
-  assert.equal(plan.items[6].savedProfile, "outlet");
-  assert.match(plan.messages[0], /invalid Janus device configuration/);
-
-  context.profiles.push({ id: "other-outlet", type: "outlet", dpIds: [2] });
-  context.categories[0].janusProfiles.push("other-outlet");
-  const ambiguous = vm.runInContext("collectTinyTuyaDevices([entries[0]], [], profiles, categories)", context);
-  assert.equal(ambiguous.items[0].automaticProfile, "");
-});
-
-test("import uses catalog profile IDs, including for previously unsupported categories", () => {
-  const context = loadApp();
-  context.profiles = [
-    { id: "outlet", type: "outlet", dpIds: [1] },
-    { id: "light", type: "onoff", dpIds: [2],
-      mappings: [{ role: "onoff", dp: 2, report: true, command: true }] }
-  ];
-  context.categories = [
-    { categoryCode: "cz", janusProfiles: ["light"] },
-    { categoryCode: "fsd", janusProfiles: ["light"] },
-    { categoryCode: "pc", janusProfiles: [] }
-  ];
-  context.entries = ["cz", "fsd", "pc", "dsd", "unknown"].map((category, i) => ({
-    id: `device-${i}`, key: "0123456789abcdef", category,
-    mapping: { 2: { code: "switch", type: "Boolean" } }
-  }));
-  const plan = vm.runInContext("collectTinyTuyaDevices(entries, [], profiles, categories)", context);
-  assert.deepEqual(Array.from(plan.items, item => item.automaticProfile), ["light", "light", "", "light", ""]);
-  assert.deepEqual(Array.from(plan.items[0].suggestedProfiles), ["light"]);
-  assert.equal(plan.items[1].unsupported, true);
-  assert.deepEqual(Array.from(plan.items[2].suggestedProfiles), []);
-});
-
-test("category mapping load failures are visible and do not auto-select profiles", async () => {
-  const { context, element } = loadImport();
-  context.fetch = async url => ({
-    ok: url !== "/api/categories",
-    json: async () => url === "/api/devices" ? { devices: [] } : { profiles: [{
-      id: "outlet_dp1", name: "Outlet", type: "outlet", dpIds: [1]
-    }] }
-  });
-  context.file = { size: 100, text: async () => JSON.stringify([{
-    id: "socket", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4", category: "cz"
-  }]) };
-  await vm.runInContext("startTinyTuyaImport(file)", context);
-  assert.match(element("import-messages").innerHTML, /Unable to load category mappings/);
-  assert.doesNotMatch(element("import-items").innerHTML, /value="outlet_dp1" selected/);
-  assert.equal(element("import-submit").disabled, false);
-});
-
-test("category mapping loader rejects malformed and duplicate entries", async () => {
-  const { context } = loadImport();
-  for (const data of [
-    {},
-    [{ categoryCode: "CZ", janusProfiles: [] }],
-    [{ categoryCode: "cz", janusProfiles: ["x", "x"] }],
-    [{ categoryCode: "cz", janusProfiles: [] }, { categoryCode: "cz", janusProfiles: [] }]
-  ]) {
-    context.fetch = async () => ({ ok: true, json: async () => data });
-    await assert.rejects(vm.runInContext("loadCategoryProfiles()", context), /Invalid category profiles/);
-  }
-});
-
-test("cover and contact categories can be reviewed without a match", () => {
-  const context = loadApp();
-  context.profiles = [{ id: "contact", type: "sensor", mappings: [
-    { role: "contact", dp: 1, report: true, command: false }
-  ] }];
-  context.entries = [
-    { id: "contact", key: "0123456789abcdef", category: "mcs",
-      mapping: { 1: { code: "doorcontact_state", type: "Boolean" } } },
-    { id: "other", key: "0123456789abcdef", category: "mcs",
-      mapping: { 1: { code: "switch", type: "Boolean" } } }
-  ];
-  const plan = vm.runInContext("collectTinyTuyaDevices(entries, [], profiles)", context);
-  assert.equal(plan.items.length, 2);
-  assert.deepEqual(Array.from(plan.items[0].suggestedProfiles), ["contact"]);
-  assert.deepEqual(Array.from(plan.items[1].suggestedProfiles), []);
-  assert.equal(plan.items[1].unsupported, true);
-  assert.equal(plan.skipped, 0);
-});
-
-test("known unsupported Tuya categories are skipped without being misrepresented", () => {
-  const context = loadApp();
+  context.rules = mappingRulesDocument;
   const key = "0123456789abcdef";
   context.entries = ["kt", "fsd", "tgq", "sp"].map((category, index) => ({
     id: `device-${index}`, name: `Device ${index}`, key, category,
     mapping: { 1: { code: "switch_1", type: "Boolean" } }
   }));
-  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [])", context);
-  assert.equal(context.plan.items.length, 0);
-  assert.equal(context.plan.skipped, 4);
-  for (const category of ["kt", "fsd", "tgq", "sp"]) {
-    assert.ok(context.plan.messages.some(message => message.includes(`category ${category} is not supported`)));
-  }
+  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [], compileMappingRules(rules))", context);
+  assert.equal(context.plan.items.length, 4);
+  assert.equal(context.plan.skipped, 0);
   assert.doesNotMatch(context.plan.messages.join(" "), /0123456789abcdef/);
 });
 
@@ -2219,103 +2497,18 @@ test("all categories in the referenced Tuya list have an explicit compatibility 
   }
 });
 
-test("TinyTuya import requires manual DPs when mapping is absent or has too many channels", () => {
+test("TinyTuya import skips missing mappings and limits configured DPs", () => {
   const context = loadApp();
+  context.rules = mappingRulesDocument;
   context.entries = [
     { id: "missing", key: "0123456789abcdef" },
     { id: "many", key: "0123456789abcdef", mapping: Object.fromEntries(
       [1, 2, 3, 4, 5].map(id => [id, { code: `switch_${id}`, type: "Boolean" }])
     ) }
   ];
-  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [])", context);
-  assert.equal(context.plan.items[0].dpIds.length, 0);
-  assert.equal(context.plan.items[1].dpIds.length, 0);
-  assert.equal(context.plan.items[1].tooManyDps, true);
-});
-
-test("import review displays suggested values and leaves ambiguous types unselected", () => {
-  const elements = new Map();
-  const element = id => {
-    if (!elements.has(id)) elements.set(id, {
-      innerHTML: "", addEventListener() {}, querySelectorAll: () => [],
-      classList: { add() {}, remove() {} }
-    });
-    return elements.get(id);
-  };
-  const context = loadApp({ getElementById: element });
-  context.session = {
-    items: [
-      { name: "Enchufe", id: "socket", ip: "192.0.2.1", version: "3.4",
-        type: "outlet", category: "cz", dpIds: [1, 3], tooManyDps: false },
-      { name: "Interruptor", id: "switch", ip: "192.0.2.2", version: "3.4",
-        type: "", category: "tdq", dpIds: [1], tooManyDps: false }
-    ],
-    skipped: 0, messages: []
-  };
-  vm.runInContext("renderImportReview(session)", context);
-  const html = element("import-items").innerHTML;
-  assert.match(html, /value="outlet" selected>Outlet/);
-  assert.match(html, /data-import-dps value="1,3"/);
-  const second = html.slice(html.indexOf('data-import-index="1"'));
-  assert.doesNotMatch(second.match(/<select data-import-type required>[\s\S]*?<\/select>/)[0],
-    /<option value="[^"]+" selected>/);
-  assert.match(second, /data-import-dps value="1"/);
-  assert.match(second, /Category tdq has no suggested type/);
-});
-
-test("import review lets users choose profiles and submits the selected mapping", async () => {
-  const { context, element } = loadImport();
-  const listeners = {};
-  const controls = {
-    "[data-import-selected]": { checked: true },
-    "[data-import-ip]": { value: "192.0.2.1" },
-    "[data-import-version]": { value: "3.4" },
-    "[data-import-profile]": { value: "", addEventListener: (event, fn) => { listeners.profile = fn; } },
-    "[data-import-type]": { value: "" },
-    "[data-import-dps]": { value: "" },
-    "[data-import-profile-help]": {}
-  };
-  controls["[data-import-selected]"].addEventListener = (event, fn) => { listeners.selected = fn; };
-  const row = { dataset: { importIndex: "0" }, querySelector: selector => controls[selector] };
-  element("import-items").querySelectorAll = () => [row];
-  context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? [row] : [];
-  context.document.querySelector = () => ({ textContent: "" });
-  context.profiles = [{ id: "rgb_1_2", name: "RGB", type: "rgb", matterType: "dimmable",
-    supportLevel: "partial", dpIds: [1, 2], mappings: [
-      { role: "onoff", dp: 1, report: true, command: true },
-      { role: "level", dp: 2, report: true, command: true }
-    ] }];
-  context.session = { items: [{ id: "bulb", name: "Bulb", key: "0123456789abcdef",
-    ip: "192.0.2.1", version: "3.4", category: "dj", type: "onoff", dpIds: [1],
-    suggestedProfiles: ["rgb_1_2"] }], messages: [], skipped: 0, running: false };
-  vm.runInContext("deviceProfiles = profiles; importSession = session; renderImportReview(session)", context);
-  assert.match(element("import-items").innerHTML, /RGB — possible match/);
-  element("import-items").querySelector = () => null;
-  controls["[data-import-selected]"].checked = false;
-  listeners.selected();
-  assert.equal(controls["[data-import-ip]"].disabled, true);
-  assert.equal(controls["[data-import-version]"].disabled, true);
-  controls["[data-import-selected]"].checked = true;
-  listeners.selected();
-  controls["[data-import-profile]"].value = "rgb_1_2";
-  listeners.profile();
-  assert.equal(controls["[data-import-type]"].disabled, true);
-  assert.equal(controls["[data-import-dps]"].disabled, true);
-  assert.match(controls["[data-import-profile-help]"].textContent, /color is not translated/);
-  controls["[data-import-profile]"].value = "";
-  listeners.profile();
-  assert.equal(controls["[data-import-type]"].disabled, false);
-  controls["[data-import-profile]"].value = "rgb_1_2";
-  listeners.profile();
-  let saved;
-  context.postDevice = async device => { saved = device; return { ok: true, connected: true }; };
-  context.loadRealData = async () => false;
-  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
-  assert.equal(saved.profile, "rgb_1_2");
-  assert.equal(saved.type, "rgb");
-  assert.deepEqual(Array.from(saved.dpIds), [1, 2]);
-  assert.equal(saved.dpCount, 2);
-  assert.match(element("import-status").textContent, /Imported: 1/);
+  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [], compileMappingRules(rules))", context);
+  assert.equal(context.plan.skipped, 1);
+  assert.deepEqual(Array.from(context.plan.items[0].dpIds), [1, 2, 3, 4]);
 });
 
 test("import stops and reports when a device change requires recovery", async () => {
@@ -2327,12 +2520,15 @@ test("import stops and reports when a device change requires recovery", async ()
       "[data-import-profile]": { value: "" },
       "[data-import-type]": { value: "onoff" },
       "[data-import-dps]": { value: "1" }
-    })[selector]
+    })[selector],
+    querySelectorAll: () => [{ checked: true, dataset: { importMapping: "0" } }]
   }));
   context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? rows : [];
   context.session = { items: [
-    { id: "first", name: "First", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4" },
-    { id: "second", name: "Second", key: "0123456789abcdef", ip: "192.0.2.2", version: "3.4" }
+    { id: "first", name: "First", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4",
+      resolvedMappings: [{ dp: 1, role: "onoff", values: { on: true, off: false } }] },
+    { id: "second", name: "Second", key: "0123456789abcdef", ip: "192.0.2.2", version: "3.4",
+      resolvedMappings: [{ dp: 1, role: "onoff", values: { on: true, off: false } }] }
   ], messages: [], skipped: 0, running: false };
   vm.runInContext("importSession = session", context);
   let attempts = 0;
@@ -2344,99 +2540,17 @@ test("import stops and reports when a device change requires recovery", async ()
   assert.match(element("import-status").textContent, /Skipped: 1/);
 });
 
-test("category-selected profiles show their mapping, preserve manual values and submit the profile", async () => {
-  const { context, element } = loadImport();
-  const listeners = {};
-  const controls = {
-    "[data-import-selected]": { checked: true, addEventListener() {} },
-    "[data-import-profile]": { value: "outlet", addEventListener: (event, fn) => { listeners.profile = fn; } },
-    "[data-import-type]": { value: "outlet" },
-    "[data-import-dps]": { value: "5,6" },
-    "[data-import-profile-help]": {}
-  };
-  const row = { dataset: { importIndex: "0" }, querySelector: selector => controls[selector] };
-  element("import-items").querySelectorAll = () => [row];
-  context.document.querySelectorAll = selector => selector === "#import-items .import-item" ? [row] : [];
-  context.document.querySelector = () => ({ textContent: "" });
-  context.profiles = [{ id: "outlet", name: "Outlet", type: "outlet", dpIds: [1] }];
-  context.session = { items: [{ id: "socket", name: "Socket", key: "0123456789abcdef",
-    ip: "192.0.2.1", version: "3.4", category: "cz", type: "outlet", dpIds: [5, 6],
-    automaticProfile: "outlet" }], messages: [], skipped: 0, running: false };
-  vm.runInContext("deviceProfiles = profiles; importSession = session; renderImportReview(session)", context);
-  assert.match(element("import-items").innerHTML, /value="outlet" selected>Outlet/);
-  assert.equal(controls["[data-import-type]"].value, "outlet");
-  assert.equal(controls["[data-import-dps]"].value, "1");
-  assert.equal(controls["[data-import-dps]"].disabled, true);
-  assert.match(controls["[data-import-profile-help]"].textContent, /category only.*extra DPs/);
-  controls["[data-import-profile]"].value = "";
-  listeners.profile();
-  assert.equal(controls["[data-import-dps]"].value, "5,6");
-  assert.equal(controls["[data-import-dps]"].disabled, false);
-  controls["[data-import-profile]"].value = "outlet";
-  listeners.profile();
-  let saved;
-  context.postDevice = async device => { saved = device; return { ok: true, connected: true }; };
-  context.loadRealData = async () => false;
-  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
-  assert.equal(saved.profile, "outlet");
-  assert.equal(saved.type, "outlet");
-  assert.deepEqual(Array.from(saved.dpIds), [1]);
-});
-
-test("profile loading failure is visible and manual import remains available", async () => {
-  const { context, element } = loadImport();
-  context.fetch = async url => ({
-    ok: url !== "/api/profiles",
-    json: async () => url === "/api/devices" ? { devices: [] }
-      : url === "/api/categories" ? categoryMappings : {}
-  });
-  context.file = { size: 100, text: async () => JSON.stringify([{
-    id: "socket", key: "0123456789abcdef", ip: "192.0.2.1", version: "3.4",
-    category: "cz", mapping: { 1: { code: "switch", type: "Boolean" } }
-  }]) };
-  await vm.runInContext("startTinyTuyaImport(file)", context);
-  assert.match(element("import-messages").innerHTML, /only manual configuration is available/);
-  assert.match(element("import-items").innerHTML, /Manual/);
-  assert.equal(element("import-submit").disabled, false);
-});
-
-test("manual imports retain their type and DP IDs and reviewed covers require a profile", async () => {
-  const { context } = loadImport();
-  const controls = {
-    "[data-import-selected]": { checked: true },
-    "[data-import-profile]": { value: "" },
-    "[data-import-type]": { value: "outlet" },
-    "[data-import-dps]": { value: "1,3", focus() {} }
-  };
-  const row = { dataset: { importIndex: "0" }, querySelector: selector => controls[selector] };
-  context.document.querySelectorAll = () => [row];
-  context.session = { items: [{ id: "device", name: "Device", key: "0123456789abcdef",
-    ip: "192.0.2.1", version: "3.4", unsupported: true }], messages: [], skipped: 0 };
-  vm.runInContext("importSession = session", context);
-  const messages = [];
-  context.showToast = message => messages.push(message);
-  let saved;
-  context.postDevice = async device => { saved = device; return { ok: true, connected: true }; };
-  context.loadRealData = async () => false;
-  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
-  assert.match(messages[0], /Select a compatible DP profile/);
-  assert.equal(saved, undefined);
-  context.session.items[0].unsupported = false;
-  await vm.runInContext("submitTinyTuyaImport({ preventDefault() {} })", context);
-  assert.equal(saved.profile, "");
-  assert.equal(saved.type, "outlet");
-  assert.deepEqual(Array.from(saved.dpIds), [1, 3]);
-});
-
 test("TinyTuya import validates input and safely shortens UTF-8 names", () => {
   const context = loadApp();
+  context.rules = mappingRulesDocument;
   assert.throws(() => vm.runInContext("collectTinyTuyaDevices({}, [])", context),
     /device list/);
   context.entries = [
-    { id: "valid", name: "Luz " + "á".repeat(20), key: "0123456789abcdef", ip: "300.1.1.1", version: "3.3" },
+    { id: "valid", name: "Luz " + "á".repeat(20), key: "0123456789abcdef", ip: "300.1.1.1", version: "3.3",
+      mapping: { 1: { code: "switch_1", type: "Boolean" } } },
     { id: "x".repeat(32), name: "ID largo", key: "0123456789abcdef" }
   ];
-  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [])", context);
+  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [], compileMappingRules(rules))", context);
   assert.equal(context.plan.items.length, 1);
   assert.equal(context.plan.items[0].ip, "");
   assert.equal(context.plan.items[0].shortened, true);
@@ -2469,6 +2583,7 @@ test("manual device names must fit in 31 UTF-8 bytes", async () => {
   context.fetch = async () => { requests++; throw new Error("offline"); };
   context.showToast = message => messages.push(message);
   element("device-ip").value = "192.0.2.1";
+  element("device-key").value = "0123456789abcdef";
 
   element("device-name").value = "á".repeat(16);
   await submit({ preventDefault() {} });
@@ -2506,6 +2621,7 @@ test("manual device DP IDs are validated before saving", async () => {
   context.loadRealData = async () => false;
   element("device-name").value = "Test";
   element("device-ip").value = "192.0.2.1";
+  element("device-key").value = "0123456789abcdef";
   element("device-version").value = "3.3";
   element("device-dp-count").value = "2";
   for (const value of ["65536", "65537", "1,1", "1,2,3", "1,"]) {
@@ -2517,6 +2633,41 @@ test("manual device DP IDs are validated before saving", async () => {
   element("device-dp-ids").value = "2";
   await submit({ preventDefault() {} });
   assert.deepEqual(Array.from(saved[0].dpIds), [2, 3]);
+});
+
+test("editing a device keeps the existing key when the key field is blank", async () => {
+  let submit;
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      value: "",
+      hidden: id === "device-mapping-editor",
+      classList: { add() {}, remove() {} },
+      addEventListener(event, callback) {
+        if (id === "device-form" && event === "submit") submit = callback;
+      }
+    });
+    return elements.get(id);
+  };
+  const context = loadApp({ getElementById: element, querySelector: () => ({ disabled: false }) });
+  const saved = [];
+  context.showToast = () => {};
+  context.postDevice = async device => { saved.push(device); return { ok: true, connected: true }; };
+  context.closeDeviceModal = () => {};
+  context.loadRealData = async () => false;
+  element("device-index").value = "0";
+  element("device-name").value = "Existing";
+  element("device-ip").value = "192.0.2.1";
+  element("device-id").value = "device";
+  element("device-key").value = "";
+  element("device-version").value = "3.5";
+  element("device-type").value = "onoff";
+  element("device-dp-count").value = "1";
+  element("device-dp-ids").value = "1";
+  await submit({ preventDefault() {} });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].key, "");
+  assert.equal(saved[0].index, 0);
 });
 
 test("manual device save rejects invalid IPv4 addresses before sending", async () => {
@@ -2538,6 +2689,7 @@ test("manual device save rejects invalid IPv4 addresses before sending", async (
   context.showToast = message => messages.push(message);
   context.postDevice = async () => { sent++; return { ok: false }; };
   element("device-name").value = "Test";
+  element("device-key").value = "0123456789abcdef";
   element("device-version").value = "3.3";
   for (const ip of ["999.999.999.999", "0.0.0.0", "255.255.255.255", "192.168.100.123extra"]) {
     element("device-ip").value = ip;
@@ -2552,14 +2704,16 @@ test("manual device save rejects invalid IPv4 addresses before sending", async (
 
 test("duplicate TinyTuya entries complement network data only with matching keys", () => {
   const context = loadApp();
+  context.rules = mappingRulesDocument;
+  const mapping = { 1: { code: "switch_1", type: "Boolean" } };
   context.entries = [
-    { id: "same", key: "0123456789abcdef" },
+    { id: "same", key: "0123456789abcdef", mapping },
     { id: "same", key: "0123456789abcdef", ip: "192.0.2.10" },
     { id: "same", key: "0123456789abcdef", version: "3.5" },
-    { id: "different", key: "0123456789abcdef" },
+    { id: "different", key: "0123456789abcdef", mapping },
     { id: "different", key: "fedcba9876543210", ip: "192.0.2.11", version: "3.4" }
   ];
-  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [])", context);
+  context.plan = vm.runInContext("collectTinyTuyaDevices(entries, [], compileMappingRules(rules))", context);
   assert.equal(context.plan.items.length, 2);
   assert.equal(context.plan.skipped, 3);
   assert.equal(context.plan.items[0].ip, "192.0.2.10");

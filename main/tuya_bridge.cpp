@@ -1,7 +1,6 @@
 #include "tuya_bridge.h"
 #include "tuya_liveness.h"
 #include "device_operation_gate.h"
-#include "dp_mapping.h"
 #include "matter_endpoint_restore.h"
 #include "recent_error.h"
 #include "reconnect_policy.h"
@@ -40,7 +39,6 @@ using namespace esp_matter::attribute;
 using namespace esp_matter::endpoint;
 using namespace chip::app::Clusters;
 
-extern const uint8_t profiles_json_start[] asm("_binary_profiles_json_start");
 
 namespace {
 
@@ -70,7 +68,6 @@ tuya_power_state power_states[TUYA_DEVICE_COUNT] = {};
 bool reachable_states[TUYA_DEVICE_COUNT] = {};
 TuyaLiveness liveness[TUYA_DEVICE_COUNT];
 portMUX_TYPE liveness_lock = portMUX_INITIALIZER_UNLOCKED;
-std::vector<bridge::profiles::Profile> device_profiles;
 using Reconnect = ReconnectPolicy<TUYA_DEVICE_COUNT>;
 Reconnect reconnect_policy;
 portMUX_TYPE reconnect_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -100,9 +97,14 @@ void record_enomem(int error)
     portEXIT_CRITICAL(&reconnect_lock);
 }
 
-const bridge::profiles::Profile *device_profile(const tuya_device_t &device)
+const bridge::DeviceMapping *find_mapping(const tuya_device_t &device,
+                                           bridge::MappingRole role, int endpoint = -1)
 {
-    return device.profile[0] ? bridge::profiles::find(device_profiles, device.profile) : nullptr;
+    for (uint8_t slot = 0; slot < device.mapping_count; ++slot) {
+        const auto &mapping = device.mappings[slot];
+        if (mapping.role == role && (endpoint < 0 || mapping.endpoint == endpoint)) return &mapping;
+    }
+    return nullptr;
 }
 
 void set_power_state(uint16_t dev_idx, tuya_power_state state)
@@ -157,6 +159,8 @@ void disconnect_device(uint16_t dev_idx, const char *reason)
     }
     portEXIT_CRITICAL(&reconnect_lock);
     device.session_ready = false;
+    device.relay_status[0] = '\0';
+    device.light_mode[0] = '\0';
     if (fd >= 0) close(fd);
     if (reason) set_device_error(dev_idx, reason);
     set_reachable(dev_idx, false);
@@ -206,10 +210,11 @@ DeviceConfig device_config(const tuya_device_t &device)
     memcpy(config.dev_id, device.dev_id, sizeof(config.dev_id));
     memcpy(config.local_key, device.local_key, sizeof(config.local_key));
     memcpy(config.type, device.type, sizeof(config.type));
-    memcpy(config.profile, device.profile, sizeof(config.profile));
     config.dp_count = device.dp_count;
     config.version = device.version;
     memcpy(config.dp_id, device.dp_id, sizeof(config.dp_id));
+    config.mapping_count = device.mapping_count;
+    memcpy(config.mappings, device.mappings, sizeof(config.mappings));
     return config;
 }
 
@@ -220,10 +225,11 @@ void apply_device_config(tuya_device_t &device, const DeviceConfig &config)
     memcpy(device.dev_id, config.dev_id, sizeof(device.dev_id));
     memcpy(device.local_key, config.local_key, sizeof(device.local_key));
     memcpy(device.type, config.type, sizeof(device.type));
-    memcpy(device.profile, config.profile, sizeof(device.profile));
     device.dp_count = config.dp_count;
     device.version = config.version;
     memcpy(device.dp_id, config.dp_id, sizeof(device.dp_id));
+    device.mapping_count = config.mapping_count;
+    memcpy(device.mappings, config.mappings, sizeof(device.mappings));
 }
 
 esp_err_t make_device_record(uint16_t dev_idx, const DeviceConfig &config, DeviceRecord &record)
@@ -231,11 +237,6 @@ esp_err_t make_device_record(uint16_t dev_idx, const DeviceConfig &config, Devic
     record.active = 1;
     record.config = config;
     memcpy(record.endpoints, saved_matter_ep[dev_idx], sizeof(record.endpoints));
-    if (config.profile[0]) {
-        const auto *profile = bridge::profiles::find(device_profiles, config.profile);
-        if (!profile) return ESP_ERR_INVALID_STATE;
-        record.profile_fingerprint = bridge::profiles::fingerprint(*profile);
-    }
     return valid_device_record(record) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
@@ -252,106 +253,12 @@ esp_err_t load_device(uint16_t dev_idx)
     if (err == ESP_OK) {
         nvs_close(handle);
         if (!record.active) return ESP_ERR_NVS_NOT_FOUND;
-        if (record.config.profile[0]) {
-            const auto *profile = bridge::profiles::find(device_profiles, record.config.profile);
-            if (!profile || record.profile_fingerprint != bridge::profiles::fingerprint(*profile)) {
-                ESP_LOGE(kTag, "Saved profile is missing or changed for device %u", dev_idx);
-                return ESP_ERR_INVALID_STATE;
-            }
-        }
         apply_device_config(tuya_devs[dev_idx], record.config);
         memcpy(saved_matter_ep[dev_idx], record.endpoints, sizeof(record.endpoints));
         return ESP_OK;
     }
-    if (err != ESP_ERR_NVS_NOT_FOUND) {
-        nvs_close(handle);
-        return err;
-    }
-
-    char key[16];
-    snprintf(key, sizeof(key), "dev%u.ip", dev_idx);
-    size_t len = sizeof(tuya_devs[dev_idx].ip);
-    err = nvs_get_str(handle, key, tuya_devs[dev_idx].ip, &len);
-    if (err != ESP_OK) {
-        nvs_close(handle);
-        return err;
-    }
-
-    snprintf(key, sizeof(key), "dev%u.id", dev_idx);
-    len = sizeof(tuya_devs[dev_idx].dev_id);
-    err = nvs_get_str(handle, key, tuya_devs[dev_idx].dev_id, &len);
-    if (err != ESP_OK) {
-        nvs_close(handle);
-        return err == ESP_ERR_NVS_NOT_FOUND ? ESP_ERR_INVALID_STATE : err;
-    }
-
-    snprintf(key, sizeof(key), "dev%u.key", dev_idx);
-    len = sizeof(tuya_devs[dev_idx].local_key);
-    err = nvs_get_str(handle, key, tuya_devs[dev_idx].local_key, &len);
-    if (err != ESP_OK) {
-        nvs_close(handle);
-        return err == ESP_ERR_NVS_NOT_FOUND ? ESP_ERR_INVALID_STATE : err;
-    }
-
-    uint8_t version = 33;
-    snprintf(key, sizeof(key), "dev%u.ver", dev_idx);
-    nvs_get_u8(handle, key, &version);
-    tuya_devs[dev_idx].version =
-        version == 35 ? tuya_protocol_version::V35 :
-        version == 34 ? tuya_protocol_version::V34 :
-                        tuya_protocol_version::V33;
-
-    snprintf(key, sizeof(key), "dev%u.name", dev_idx);
-    len = sizeof(tuya_devs[dev_idx].name);
-    nvs_get_str(handle, key, tuya_devs[dev_idx].name, &len);
-
-    snprintf(key, sizeof(key), "dev%u.type", dev_idx);
-    len = sizeof(tuya_devs[dev_idx].type);
-    nvs_get_str(handle, key, tuya_devs[dev_idx].type, &len);
-
-    snprintf(key, sizeof(key), "dev%u.prof", dev_idx);
-    len = sizeof(tuya_devs[dev_idx].profile);
-    err = nvs_get_str(handle, key, tuya_devs[dev_idx].profile, &len);
-    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-        nvs_close(handle);
-        return err;
-    }
-    if (tuya_devs[dev_idx].profile[0]) {
-        const auto *profile = device_profile(tuya_devs[dev_idx]);
-        uint32_t saved_fingerprint = 0;
-        snprintf(key, sizeof(key), "dev%u.pver", dev_idx);
-        err = nvs_get_u32(handle, key, &saved_fingerprint);
-        if (err != ESP_OK || !profile ||
-            saved_fingerprint != bridge::profiles::fingerprint(*profile)) {
-            ESP_LOGE(kTag, "Saved profile is missing or changed for device %u", dev_idx);
-            nvs_close(handle);
-            return ESP_ERR_INVALID_STATE;
-        }
-    }
-
-    snprintf(key, sizeof(key), "dev%u.dps", dev_idx);
-    nvs_get_u16(handle, key, &tuya_devs[dev_idx].dp_count);
-    if (tuya_devs[dev_idx].dp_count == 0 ||
-        tuya_devs[dev_idx].dp_count > TUYA_DPS_PER_DEVICE) {
-        tuya_devs[dev_idx].dp_count = TUYA_DPS_PER_DEVICE;
-    }
-
-    for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
-        snprintf(key, sizeof(key), "dev%u.dp%u", dev_idx, slot);
-        if (nvs_get_u16(handle, key, &tuya_devs[dev_idx].dp_id[slot]) != ESP_OK ||
-            tuya_devs[dev_idx].dp_id[slot] == 0) {
-            tuya_devs[dev_idx].dp_id[slot] = slot + 1;
-        }
-        snprintf(key, sizeof(key), "dev%u.ep%u", dev_idx, slot);
-        esp_err_t endpoint_err = nvs_get_u16(handle, key, &saved_matter_ep[dev_idx][slot]);
-        if (endpoint_err != ESP_OK && endpoint_err != ESP_ERR_NVS_NOT_FOUND) {
-            nvs_close(handle);
-            return endpoint_err;
-        }
-    }
-
     nvs_close(handle);
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t save_device(uint16_t dev_idx, const DeviceRecord &record)
@@ -575,47 +482,37 @@ void route_tuya_dp(uint16_t dev_idx, uint16_t dp_id, esp_matter_attr_val_t value
     }
 
     const tuya_device_t &device = tuya_devs[dev_idx];
-    if (device.profile[0]) {
-        const auto *profile = device_profile(device);
-        const auto *mapping = profile ? bridge::profiles::find_dp(*profile, dp_id) : nullptr;
-        if (!mapping || !mapping->report || !device.matter_ep[0]) return;
-
-        uint32_t cluster = 0;
-        uint32_t attribute = 0;
-        using bridge::profiles::Role;
-        if (mapping->role == Role::onoff || mapping->role == Role::contact) {
-            if (value.type != ESP_MATTER_VAL_TYPE_BOOLEAN) return;
-            value.val.b = value.val.b != mapping->invert;
-            if (mapping->role == Role::onoff) {
-                cluster = OnOff::Id;
-                attribute = OnOff::Attributes::OnOff::Id;
-                set_power_state(dev_idx, value.val.b ? tuya_power_state::on : tuya_power_state::off);
-            } else {
-                cluster = BooleanState::Id;
-                attribute = BooleanState::Attributes::StateValue::Id;
-            }
-        } else {
-            if (value.type != ESP_MATTER_VAL_TYPE_INT32) return;
-            const auto mapped = static_cast<uint8_t>(bridge::profiles::to_matter(*mapping, value.val.i32));
-            if (mapping->role == Role::level) {
-                cluster = LevelControl::Id;
-                attribute = LevelControl::Attributes::CurrentLevel::Id;
-                value.type = ESP_MATTER_VAL_TYPE_UINT8;
-            } else {
-                cluster = WindowCovering::Id;
-                attribute = WindowCovering::Attributes::CurrentPositionLiftPercent100ths::Id;
-                value.type = ESP_MATTER_VAL_TYPE_NULLABLE_UINT16;
-            }
-            if (mapping->role == Role::level) value.val.u8 = mapped;
-            else value.val.u16 = static_cast<uint16_t>(mapped) * 100;
+    if (device.mapping_count) {
+        const bridge::DeviceMapping *mapping = nullptr;
+        for (uint8_t slot = 0; slot < device.mapping_count; ++slot) {
+            if (device.mappings[slot].dp == dp_id) mapping = &device.mappings[slot];
         }
-        const esp_err_t err = report_matter_dp(device.matter_ep[0], cluster, attribute, &value);
+        if (!mapping || mapping->endpoint >= TUYA_DPS_PER_DEVICE ||
+            !device.matter_ep[mapping->endpoint]) return;
+        uint32_t cluster;
+        uint32_t attribute;
+        if (mapping->role == bridge::MappingRole::onoff) {
+            if (value.type != ESP_MATTER_VAL_TYPE_BOOLEAN) return;
+            value.val.b = value.val.b != (mapping->invert != 0);
+            cluster = OnOff::Id;
+            attribute = OnOff::Attributes::OnOff::Id;
+            if (mapping == find_mapping(device, bridge::MappingRole::onoff))
+                set_power_state(dev_idx, value.val.b ? tuya_power_state::on : tuya_power_state::off);
+        } else if (mapping->role == bridge::MappingRole::level) {
+            if (value.type != ESP_MATTER_VAL_TYPE_INT32) return;
+            value.val.u8 = static_cast<uint8_t>(bridge::mapping_to_matter(*mapping, value.val.i32));
+            value.type = ESP_MATTER_VAL_TYPE_UINT8;
+            cluster = LevelControl::Id;
+            attribute = LevelControl::Attributes::CurrentLevel::Id;
+        } else {
+            return;
+        }
+        const esp_err_t err = report_matter_dp(device.matter_ep[mapping->endpoint], cluster, attribute, &value);
         if (err != ESP_OK) {
             ESP_LOGE(kTag, "Failed to report device %u DP %u: %s", dev_idx, dp_id, esp_err_to_name(err));
         }
         return;
     }
-
     for (uint16_t slot = 0; slot < tuya_devs[dev_idx].dp_count; ++slot) {
         if (tuya_devs[dev_idx].dp_id[slot] == dp_id &&
             tuya_devs[dev_idx].matter_ep[slot] != 0) {
@@ -728,7 +625,29 @@ void apply_tuya_dps(uint16_t dev_idx, cJSON *dps)
         }
 
         const tuya_device_t &device = tuya_devs[dev_idx];
-        if (!device.profile[0] && device.dp_count > 0 && device.dp_id[0] == dp_id &&
+        if (device.mapping_count) {
+            for (uint8_t slot = 0; slot < device.mapping_count; ++slot) {
+                const auto &mapping = device.mappings[slot];
+                if (mapping.dp != dp_id ||
+                    (mapping.role != bridge::MappingRole::relay_status &&
+                     mapping.role != bridge::MappingRole::light_mode)) continue;
+                char *state = mapping.role == bridge::MappingRole::relay_status
+                    ? tuya_devs[dev_idx].relay_status : tuya_devs[dev_idx].light_mode;
+                bool valid = false;
+                if (cJSON_IsString(dp)) {
+                    for (const auto &option : mapping.values) {
+                        if (std::strcmp(option, dp->valuestring) == 0) valid = true;
+                    }
+                }
+                if (valid) strlcpy(state, dp->valuestring, sizeof(tuya_devs[dev_idx].relay_status));
+                else {
+                    state[0] = '\0';
+                    ESP_LOGW(kTag, "Invalid setting report for device %u DP %lu", dev_idx, dp_id);
+                }
+                break;
+            }
+        }
+        if (!device.mapping_count && device.dp_count > 0 && device.dp_id[0] == dp_id &&
             (device.type[0] == '\0' || strcmp(device.type, "onoff") == 0 ||
              strcmp(device.type, "outlet") == 0) &&
             cJSON_IsBool(dp)) {
@@ -738,7 +657,7 @@ void apply_tuya_dps(uint16_t dev_idx, cJSON *dps)
 
         for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
             if (device.dp_id[slot] != dp_id ||
-                (!device.profile[0] && device.matter_ep[slot] == 0)) continue;
+                (!device.mapping_count && device.matter_ep[slot] == 0)) continue;
             esp_matter_attr_val_t value{};
             if (cJSON_IsBool(dp)) {
                 value.type = ESP_MATTER_VAL_TYPE_BOOLEAN;
@@ -953,15 +872,15 @@ void tuya_select_task(void *)
             }
         }
 
+        const int64_t liveness_now = esp_timer_get_time();
         for (uint16_t i = 0; i < TUYA_DEVICE_COUNT; ++i) {
             auto lock = device_gates[i].try_acquire();
             if (!lock.owns_lock()) continue;
             tuya_device_t &device = tuya_devs[i];
             if (device.socket_fd < 0) continue;
-            int64_t now = esp_timer_get_time();
             portENTER_CRITICAL(&liveness_lock);
-            TuyaLiveness::Action action = liveness[i].poll(now);
-            if (action == TuyaLiveness::Action::probe) liveness[i].probed(now);
+            TuyaLiveness::Action action = liveness[i].poll(liveness_now);
+            if (action == TuyaLiveness::Action::probe) liveness[i].probed(liveness_now);
             portEXIT_CRITICAL(&liveness_lock);
             if (action == TuyaLiveness::Action::timeout) {
                 disconnect_device(i, "Device response timeout");
@@ -1077,17 +996,6 @@ public:
         if (!lock.owns_lock() ||
             tuya_devs[mapping.dev_idx].matter_ep[mapping.dp_slot] != mEndpoint)
             return CHIP_ERROR_INCORRECT_STATE;
-        const auto *profile = device_profile(tuya_devs[mapping.dev_idx]);
-        const auto *motion = profile ? bridge::profiles::find_command_role(
-                                           *profile, bridge::profiles::Role::motion) : nullptr;
-        if (motion && (target_value == 0 || target_value == 10000)) {
-            char open[] = "open";
-            char close[] = "close";
-            char *command = target_value == 0 ? open : close;
-            return tuya_bridge_send_dp(mapping.dev_idx, motion->dp,
-                                       esp_matter_char_str(command, strlen(command))) == ESP_OK
-                       ? CHIP_NO_ERROR : CHIP_ERROR_INTERNAL;
-        }
         const uint8_t percent = static_cast<uint8_t>((target_value + 50) / 100);
         const auto value = esp_matter_uint8(percent);
         return tuya_bridge_send_attribute(mEndpoint, WindowCovering::Id,
@@ -1103,17 +1011,8 @@ public:
         if (!lock.owns_lock() ||
             tuya_devs[mapping.dev_idx].matter_ep[mapping.dp_slot] != mEndpoint)
             return CHIP_ERROR_INCORRECT_STATE;
-        const auto *profile = device_profile(tuya_devs[mapping.dev_idx]);
-        const auto *motion = profile ? bridge::profiles::find_command_role(
-                                           *profile, bridge::profiles::Role::motion) : nullptr;
-        if (!motion) {
-            ESP_LOGW(kTag, "Stop is not mapped for cover endpoint %u", mEndpoint);
-            return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
-        }
-        char stop[] = "stop";
-        return tuya_bridge_send_dp(mapping.dev_idx, motion->dp,
-                                   esp_matter_char_str(stop, strlen(stop))) == ESP_OK
-                   ? CHIP_NO_ERROR : CHIP_ERROR_INTERNAL;
+        ESP_LOGW(kTag, "Stop is not mapped for cover endpoint %u", mEndpoint);
+        return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
     }
 };
 
@@ -1124,9 +1023,10 @@ esp_err_t create_device_matter_endpoints(esp_matter::node_t *node, uint16_t dev_
     if (!node || !matter_aggregator || dev_idx >= TUYA_DEVICE_COUNT) return ESP_ERR_INVALID_ARG;
     if (tuya_devs[dev_idx].dev_id[0] == '\0') return ESP_OK;
 
-    const uint16_t endpoint_count = tuya_devs[dev_idx].profile[0] ? 1 : tuya_devs[dev_idx].dp_count;
+    const uint16_t endpoint_count = tuya_devs[dev_idx].dp_count;
     for (uint16_t slot = 0; slot < endpoint_count; ++slot) {
         tuya_device_t &device = tuya_devs[dev_idx];
+        if (device.mapping_count && device.mappings[slot].role != bridge::MappingRole::onoff) continue;
         if (device.matter_ep[slot] && endpoint::get(node, device.matter_ep[slot])) {
             set_endpoint_route(dev_idx, slot, device.matter_ep[slot], device.dp_id[slot]);
             continue;
@@ -1154,8 +1054,7 @@ esp_err_t create_device_matter_endpoints(esp_matter::node_t *node, uint16_t dev_
         if (strcmp(device.type, "outlet") == 0) {
             on_off_plug_in_unit::config_t config;
             err = on_off_plug_in_unit::add(endpoint, &config);
-        } else if (strcmp(device.type, "dimmable") == 0 ||
-                   (device.profile[0] && strcmp(device.type, "rgb") == 0)) {
+        } else if (strcmp(device.type, "dimmable") == 0) {
             dimmable_light::config_t config;
             err = dimmable_light::add(endpoint, &config);
         } else if (strcmp(device.type, "rgb") == 0) {
@@ -1221,8 +1120,9 @@ esp_err_t sync_device_matter_name(uint16_t dev_idx)
 {
     tuya_device_t &device = tuya_devs[dev_idx];
     esp_matter_attr_val_t label = esp_matter_char_str(device.name, strlen(device.name));
-    const uint16_t endpoint_count = device.profile[0] ? 1 : device.dp_count;
+    const uint16_t endpoint_count = device.dp_count;
     for (uint16_t slot = 0; slot < endpoint_count; ++slot) {
+        if (device.mapping_count && device.mappings[slot].role != bridge::MappingRole::onoff) continue;
         uint16_t endpoint_id = device.matter_ep[slot];
         if (endpoint_id == 0) {
             ESP_LOGE(kTag, "Missing Matter endpoint for device %u DP slot %u", dev_idx, slot);
@@ -1263,12 +1163,6 @@ esp_err_t create_matter_endpoints(esp_matter::node_t *node, bool require_all)
 esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *aggregator,
                            bool require_restored_endpoints)
 {
-    std::string profile_error;
-    if (!bridge::profiles::parse(reinterpret_cast<const char *>(profiles_json_start),
-                                 device_profiles, profile_error)) {
-        ESP_LOGE(kTag, "Invalid DP profiles: %s", profile_error.c_str());
-        return ESP_ERR_INVALID_STATE;
-    }
     matter_node = node;
     matter_aggregator = aggregator;
     tuya_devs = static_cast<tuya_device_t *>(
@@ -1284,18 +1178,7 @@ esp_err_t tuya_bridge_init(esp_matter::node_t *node, esp_matter::endpoint_t *agg
         tuya_devs[i].version = tuya_protocol_version::V33;
         const esp_err_t load_err = load_device(i);
         if (load_err == ESP_OK && tuya_devs[i].dev_id[0]) ++configured_devices;
-        if (load_err == ESP_OK && tuya_devs[i].profile[0]) {
-            const auto *profile = device_profile(tuya_devs[i]);
-            bool matches = profile && strcmp(profile->type, tuya_devs[i].type) == 0 &&
-                           profile->count == tuya_devs[i].dp_count;
-            for (uint8_t slot = 0; matches && slot < profile->count; ++slot) {
-                matches = tuya_devs[i].dp_id[slot] == profile->mappings[slot].dp;
-            }
-            if (!matches) {
-                ESP_LOGE(kTag, "Saved profile is missing or changed for device %u", i);
-                return ESP_ERR_INVALID_STATE;
-            }
-        } else if (load_err != ESP_OK && load_err != ESP_ERR_NVS_NOT_FOUND) {
+        if (load_err != ESP_OK && load_err != ESP_ERR_NVS_NOT_FOUND) {
             ESP_LOGE(kTag, "Failed to load device %u: %s", i, esp_err_to_name(load_err));
             return load_err;
         }
@@ -1351,7 +1234,8 @@ esp_err_t tuya_bridge_set_device(
     const char *type,
     uint16_t dp_count,
     const uint16_t *dp_ids,
-    const char *profile_id,
+    const bridge::DeviceMapping *mappings,
+    uint8_t mapping_count,
     DeviceChangeRecovery &recovery)
 {
     recovery = DeviceChangeRecovery::none;
@@ -1369,14 +1253,20 @@ esp_err_t tuya_bridge_set_device(
         return ESP_ERR_INVALID_STATE;
     }
     tuya_device_t &device = tuya_devs[dev_idx];
-    const char *new_profile_id = profile_id ? profile_id : "";
-    const auto *profile = new_profile_id[0] ? bridge::profiles::find(device_profiles, new_profile_id) : nullptr;
-    if (new_profile_id[0] && !profile) return ESP_ERR_INVALID_ARG;
-    if (device.dev_id[0] && strcmp(device.profile, new_profile_id) != 0) {
-        return ESP_ERR_INVALID_STATE;
+    if (mapping_count && (!mappings || mapping_count != dp_count ||
+                          !bridge::valid_device_mappings(mappings, mapping_count))) {
+        return ESP_ERR_INVALID_ARG;
     }
-    const char *new_type = profile ? profile->type : (type ? type : "onoff");
-    if (profile) dp_count = profile->count;
+    const char *new_type = type ? type : "onoff";
+    if (mapping_count) {
+        bool level = false;
+        for (uint8_t slot = 0; slot < mapping_count; ++slot) {
+            if (mappings[slot].role == bridge::MappingRole::level) level = true;
+        }
+        if ((level && strcmp(new_type, "dimmable") != 0) ||
+            (!level && strcmp(new_type, "onoff") != 0 && strcmp(new_type, "outlet") != 0))
+            return ESP_ERR_INVALID_ARG;
+    }
     DeviceConfig pending;
     strlcpy(pending.ip, ip, sizeof(pending.ip));
     strlcpy(pending.dev_id, dev_id, sizeof(pending.dev_id));
@@ -1384,11 +1274,11 @@ esp_err_t tuya_bridge_set_device(
     pending.version = version;
     strlcpy(pending.name, name ? name : dev_id, sizeof(pending.name));
     strlcpy(pending.type, new_type, sizeof(pending.type));
-    strlcpy(pending.profile, new_profile_id, sizeof(pending.profile));
     pending.dp_count = dp_count == 0 ? 1 : std::min(dp_count, TUYA_DPS_PER_DEVICE);
+    pending.mapping_count = mapping_count;
+    if (mapping_count) memcpy(pending.mappings, mappings, mapping_count * sizeof(*mappings));
     for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
-        uint16_t dp_id = profile && slot < profile->count ? profile->mappings[slot].dp :
-                         dp_ids && slot < pending.dp_count
+        uint16_t dp_id = dp_ids && slot < pending.dp_count
                              ? dp_ids[slot]
                              : slot + 1;
         pending.dp_id[slot] = dp_id == 0 ? static_cast<uint16_t>(slot + 1) : dp_id;
@@ -1409,9 +1299,16 @@ esp_err_t tuya_bridge_set_device(
         }
         return save_err;
     }, [&]() -> esp_err_t {
+        bool mappings_changed = device.mapping_count != pending.mapping_count;
+        if (!mappings_changed && pending.mapping_count) {
+            mappings_changed = memcmp(device.mappings, pending.mappings,
+                                      pending.mapping_count * sizeof(*pending.mappings)) != 0;
+        }
+        bool dp_ids_changed = device_dp_ids_changed(
+            device.dp_count, device.dp_id, pending.dp_count, pending.dp_id);
         if (device.dev_id[0] != '\0' &&
             (strcmp(device.type[0] ? device.type : "onoff", pending.type) != 0 ||
-             device.dp_count != pending.dp_count)) {
+             dp_ids_changed || mappings_changed)) {
             endpoints_need_rebuild[dev_idx] = true;
         }
         disconnect_device(dev_idx, nullptr);
@@ -1583,11 +1480,6 @@ ep_map_t tuya_bridge_lookup_endpoint(uint16_t endpoint_id)
     return result;
 }
 
-const std::vector<bridge::profiles::Profile> &tuya_bridge_profiles()
-{
-    return device_profiles;
-}
-
 uint16_t tuya_bridge_power_dp(uint16_t dev_idx)
 {
     if (!tuya_devs || dev_idx >= TUYA_DEVICE_COUNT) return 0;
@@ -1598,10 +1490,11 @@ uint16_t tuya_bridge_power_dp(uint16_t dev_idx)
     }
     if (persistence_uncertain[dev_idx]) return 0;
     const tuya_device_t &device = tuya_devs[dev_idx];
-    if (!device.profile[0]) return device.dp_count ? device.dp_id[0] : 0;
-    const auto *profile = device_profile(device);
-    const auto *mapping = profile ? bridge::profiles::find_command_role(*profile, bridge::profiles::Role::onoff) : nullptr;
-    return mapping ? mapping->dp : 0;
+    if (device.mapping_count) {
+        const auto *mapping = find_mapping(device, bridge::MappingRole::onoff);
+        return mapping ? mapping->dp : 0;
+    }
+    return device.dp_count ? device.dp_id[0] : 0;
 }
 
 esp_err_t tuya_bridge_send_power(uint16_t dev_idx, bool on)
@@ -1615,12 +1508,41 @@ esp_err_t tuya_bridge_send_power(uint16_t dev_idx, bool on)
     const uint16_t dp = tuya_bridge_power_dp(dev_idx);
     if (!dp) return ESP_ERR_NOT_SUPPORTED;
     const tuya_device_t &device = tuya_devs[dev_idx];
-    if (device.profile[0]) {
-        const auto *profile = device_profile(device);
-        const auto *mapping = bridge::profiles::find_command_role(*profile, bridge::profiles::Role::onoff);
-        on = on != mapping->invert;
+    if (device.mapping_count) {
+        const auto *mapping = find_mapping(device, bridge::MappingRole::onoff);
+        return mapping ? tuya_bridge_send_dp(dev_idx, dp, esp_matter_bool(on != (mapping->invert != 0)))
+                       : ESP_ERR_NOT_SUPPORTED;
     }
     return tuya_bridge_send_dp(dev_idx, dp, esp_matter_bool(on));
+}
+
+esp_err_t tuya_bridge_send_setting(uint16_t dev_idx, bridge::MappingRole role,
+                                   const char *device_id, const char *value)
+{
+    if (!tuya_devs || dev_idx >= TUYA_DEVICE_COUNT || !device_id || !device_id[0] || !value ||
+        (role != bridge::MappingRole::relay_status && role != bridge::MappingRole::light_mode))
+        return ESP_ERR_INVALID_ARG;
+    auto lock = device_gates[dev_idx].try_acquire();
+    if (!lock.owns_lock() || persistence_uncertain[dev_idx]) return ESP_ERR_INVALID_STATE;
+    if (strcmp(tuya_devs[dev_idx].dev_id, device_id) != 0) return ESP_ERR_INVALID_STATE;
+    if (tuya_devs[dev_idx].mapping_count) {
+        const auto *mapping = find_mapping(tuya_devs[dev_idx], role);
+        if (!mapping) return ESP_ERR_NOT_SUPPORTED;
+        bool valid = false;
+        for (const auto &option : mapping->values) if (strcmp(option, value) == 0) valid = true;
+        if (!valid) return ESP_ERR_INVALID_ARG;
+        char command[16];
+        strlcpy(command, value, sizeof(command));
+        const esp_err_t err = tuya_bridge_send_dp(dev_idx, mapping->dp,
+                                                  esp_matter_char_str(command, strlen(command)));
+        if (err == ESP_OK) {
+            char *state = role == bridge::MappingRole::relay_status
+                ? tuya_devs[dev_idx].relay_status : tuya_devs[dev_idx].light_mode;
+            state[0] = '\0';
+        }
+        return err;
+    }
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 esp_err_t tuya_bridge_send_attribute(uint16_t endpoint_id, uint32_t cluster_id,
@@ -1636,37 +1558,27 @@ esp_err_t tuya_bridge_send_attribute(uint16_t endpoint_id, uint32_t cluster_id,
     const tuya_device_t &device = tuya_devs[endpoint.dev_idx];
     if (device.matter_ep[endpoint.dp_slot] != endpoint_id ||
         device.dp_id[endpoint.dp_slot] != endpoint.dp_id) return ESP_ERR_INVALID_STATE;
-    if (!device.profile[0]) return tuya_bridge_send_dp(endpoint.dev_idx, endpoint.dp_id, value);
-
-    using bridge::profiles::Role;
-    Role role;
-    if (cluster_id == OnOff::Id && attribute_id == OnOff::Attributes::OnOff::Id) {
-        role = Role::onoff;
-    } else if (cluster_id == LevelControl::Id &&
-               attribute_id == LevelControl::Attributes::CurrentLevel::Id) {
-        role = Role::level;
-    } else if (cluster_id == WindowCovering::Id &&
-               attribute_id == WindowCovering::Attributes::TargetPositionLiftPercent100ths::Id) {
-        role = Role::position;
-    } else {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    const auto *profile = device_profile(device);
-    const auto *mapping = profile ? bridge::profiles::find_command_role(*profile, role) : nullptr;
-    if (!mapping) return ESP_ERR_NOT_SUPPORTED;
-    if (value.is_null()) return ESP_ERR_INVALID_ARG;
-
-    esp_matter_attr_val_t converted{};
-    if (role == Role::onoff) {
-        if (value.get_base_type() != ESP_MATTER_VAL_TYPE_BOOLEAN) return ESP_ERR_INVALID_ARG;
-        converted.type = ESP_MATTER_VAL_TYPE_BOOLEAN;
-        converted.val.b = value.val.b != mapping->invert;
-    } else {
+    if (device.mapping_count) {
+        bridge::MappingRole role;
+        if (cluster_id == OnOff::Id && attribute_id == OnOff::Attributes::OnOff::Id)
+            role = bridge::MappingRole::onoff;
+        else if (cluster_id == LevelControl::Id && attribute_id == LevelControl::Attributes::CurrentLevel::Id)
+            role = bridge::MappingRole::level;
+        else return ESP_ERR_NOT_SUPPORTED;
+        const auto *mapping = find_mapping(device, role, endpoint.dp_slot);
+        if (!mapping || value.is_null()) return ESP_ERR_INVALID_ARG;
+        if (role == bridge::MappingRole::onoff) {
+            if (value.get_base_type() != ESP_MATTER_VAL_TYPE_BOOLEAN) return ESP_ERR_INVALID_ARG;
+            return tuya_bridge_send_dp(endpoint.dev_idx, mapping->dp,
+                                       esp_matter_bool(value.val.b != (mapping->invert != 0)));
+        }
         if (value.get_base_type() != ESP_MATTER_VAL_TYPE_UINT8) return ESP_ERR_INVALID_ARG;
+        esp_matter_attr_val_t converted{};
         converted.type = ESP_MATTER_VAL_TYPE_INT32;
-        converted.val.i32 = bridge::profiles::to_tuya(*mapping, value.val.u8);
+        converted.val.i32 = bridge::mapping_to_tuya(*mapping, value.val.u8);
+        return tuya_bridge_send_dp(endpoint.dev_idx, mapping->dp, converted);
     }
-    return tuya_bridge_send_dp(endpoint.dev_idx, mapping->dp, converted);
+    return tuya_bridge_send_dp(endpoint.dev_idx, endpoint.dp_id, value);
 }
 
 uint16_t tuya_bridge_device_count(void)
@@ -1684,13 +1596,16 @@ esp_err_t tuya_bridge_get_device(uint16_t dev_idx, tuya_device_snapshot &snapsho
     memcpy(snapshot.dev_id, device.dev_id, sizeof(snapshot.dev_id));
     memcpy(snapshot.local_key, device.local_key, sizeof(snapshot.local_key));
     memcpy(snapshot.type, device.type, sizeof(snapshot.type));
-    memcpy(snapshot.profile, device.profile, sizeof(snapshot.profile));
     snapshot.dp_count = device.dp_count;
     snapshot.version = device.version;
     memcpy(snapshot.matter_ep, device.matter_ep, sizeof(snapshot.matter_ep));
     memcpy(snapshot.dp_id, device.dp_id, sizeof(snapshot.dp_id));
+    snapshot.mapping_count = device.mapping_count;
+    memcpy(snapshot.mappings, device.mappings, sizeof(snapshot.mappings));
     snapshot.session_ready = device.session_ready;
     memcpy(snapshot.last_error, device.last_error, sizeof(snapshot.last_error));
+    memcpy(snapshot.relay_status, device.relay_status, sizeof(snapshot.relay_status));
+    memcpy(snapshot.light_mode, device.light_mode, sizeof(snapshot.light_mode));
     return ESP_OK;
 }
 

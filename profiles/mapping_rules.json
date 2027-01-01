@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "switch_onoff",
+      "match": {
+        "codePattern": "^switch_[0-9]+$",
+        "type": "Boolean"
+      },
+      "role": "onoff",
+      "target": "matter",
+      "values": {
+        "on": true,
+        "off": false
+      }
+    },
+    {
+      "id": "light_switch",
+      "match": {
+        "codePattern": "^switch_led$",
+        "type": "Boolean"
+      },
+      "role": "onoff",
+      "target": "matter",
+      "values": {
+        "on": true,
+        "off": false
+      }
+    },
+    {
+      "id": "dimmer",
+      "match": {
+        "codePattern": "^bright_value$",
+        "type": "Integer"
+      },
+      "role": "level",
+      "target": "matter",
+      "values": {
+        "min": 25,
+        "max": 255,
+        "scale": 0,
+        "step": 1
+      }
+    },
+    {
+      "id": "relay_status_onoff",
+      "match": {
+        "category": "kg",
+        "codePattern": "^relay_status$",
+        "type": "Enum"
+      },
+      "role": "relay_status",
+      "target": "web",
+      "values": {
+        "off": "off",
+        "on": "on",
+        "previous": "memory"
+      }
+    },
+    {
+      "id": "relay_status_numered",
+      "match": {
+        "codePattern": "^relay_status$",
+        "type": "Enum"
+      },
+      "role": "relay_status",
+      "target": "web",
+      "values": {
+        "off": "0",
+        "on": "1",
+        "previous": "2"
+      }
+    },
+    {
+      "id": "light_mode",
+      "match": {
+        "codePattern": "^light_mode$",
+        "type": "Enum"
+      },
+      "role": "light_mode",
+      "target": "web",
+      "values": {
+        "follows_relay": "relay",
+        "inverse_relay": "pos",
+        "always_off": "none"
+      }
+    }
+  ]
+}

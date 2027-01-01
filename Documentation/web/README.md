@@ -60,16 +60,9 @@ automatically; if so, also change the name in Google Home.
 To pair the bridge again, open the window from the Matter page and check that
 it is shown as open before starting discovery in the controller app.
 
-The device editor offers compiled **DP profiles** as an alternative to manual
-DP IDs. A profile groups its mapped DPs into one Matter endpoint. Existing
-devices retain their manual mappings; changing an existing device's profile
-requires deleting and re-adding it. Profiles are defined in the project and
-cannot be uploaded through the web interface. Partial and experimental
-profiles display a warning in the editor and endpoint/device lists. The RGB
-profile exposes a dimmable Matter light because color translation is unavailable;
-controllers may need to refresh or re-pair after this type changes. See the
-[profile documentation](../../README.md#compiled-dp-profiles) for limits and
-downgrade precautions.
+The import review selects mappings per DP using the firmware's
+[mapping rules](../../README.md#dp-mapping-rules). Changing an imported
+device's mappings requires deleting and re-adding it.
 In **Settings**, set the commissioned OLED timeout in seconds from 0 to 86400
 (default 300; 0 keeps it on). The setting is saved in NVS. A short BOOT press
 wakes the screen and restarts the timeout. The OLED stays on while
@@ -161,6 +154,12 @@ device and set it up again afterward.
 OTA requires the rollback-capable bootloader and matching application to be
 installed over USB first. The update is written to an inactive slot and is
 confirmed only after startup checks; an unsuccessful first boot rolls back.
+After storage initializes, this firmware deletes all saved Tuya devices and
+endpoint assignments on its first start, even if OTA later rolls back. If startup
+fails earlier or storage deletion fails, some devices may remain. Export a device
+backup first; Wi-Fi, the web account, and
+Matter fabrics are not deleted. This is not a secure flash erase. Mapping rules
+selected during import create device settings.
 The compatibility marker is not a signature and secure boot is disabled.
 See the [OTA instructions](../../README.md#updating-through-the-web) for setup,
 security and limitations.
@@ -210,46 +209,37 @@ logs and shows an error. Failed log and runtime refreshes are reported in the
 browser console without replacing the displayed data.
 JSON serialization failures in the bridge's GET API return HTTP 500.
 
+## Device settings
+
+Compatible DP mappings expose **Power restoration** and **Indicator light**
+controls on the device card. Select a value and choose **Apply**. The displayed
+value comes from a device report; it remains Unknown until one is received.
+Sending a setting does not confirm that the device applied it. These settings
+are not mapped to Matter.
+
 ## Device import and export
 
 **Export devices.json** downloads the configured devices and their local keys,
-network details, types, DP IDs and profiles. The file contains unencrypted keys;
+network details, types, DP IDs and mappings. The file contains unencrypted keys;
 store it securely and do not publish it. Import it with **Import devices.json**
-to review and restore the saved mappings. A saved profile must exist unchanged
-in the destination firmware or that device is skipped and reported. Matter
+to review and restore the saved mappings. Backups using old DP profiles are
+skipped and reported. Matter
 fabrics, controller pairings and endpoint IDs are not included.
 
 In Devices, select **Import devices.json** and open the TinyTuya JSON file
-(usually `devices.json`). Choose a compiled DP profile or review each device's
-manual Matter type and DP IDs before importing it. Profiles whose mapped DP
-numbers, recognized codes, types and known category are compatible are labeled
-as possible matches. For entries without Janus metadata, a profile is selected
-automatically only if it is the sole profile for the category; ambiguous or
-unknown categories remain manual. This category-only selection does not verify
-DP IDs, ranges, directions, extra DPs, or device behavior; check them before
-importing. Profile support warnings are shown when selected. If
-profiles cannot be loaded, the review reports the error and manual import
-remains available. Category-to-profile mappings come from the firmware's
-compiled `profiles/categories.json`; if they cannot be loaded, profiles are
-not preselected and the review reports the error.
-
-The bridge suggests manual types for known light and outlet categories and
-boolean `switch` DPs from `mapping`.
-Category `kg` is suggested as a light; `tdq` requires selecting a type.
-Suggested lights expose only on/off control. Categories in the
-[Tuya list](https://github.com/tuya/tuya-home-assistant/wiki/Supported-Device-Category)
-without functional support are skipped and reported in the results. Covers
-(`cl`) and contact sensors (`mcs`) can be reviewed even without DP metadata,
-but require a profile;
-other unrecognized categories require checking compatibility.
-If no DPs are recognized or there are more than four, enter them manually.
-Suggestions do not guarantee compatibility. Existing IDs, duplicate entries
+(usually `devices.json`). The review selects matching rules per DP and shows
+their values, alternatives, ambiguity and range warnings. You may deselect a
+mapping before importing. Unmatched, ambiguous and excess DPs are not
+configured. At most four DPs can be selected, including web-only settings.
+Brightness is grouped with a switch only when their association is unambiguous.
+If rules cannot be loaded, the import is stopped. Verify the values and actual
+device behavior before importing. Existing IDs, duplicate entries
 in the file, and subdevices are skipped.
 When duplicate entries have the same key, missing IP and version values are
 completed using the data available in both entries.
 
 Enter missing IP addresses and versions manually in the review. The bridge does
-not discover devices or inspect their DPs. Select a profile or mapping only after
+not discover devices or inspect their DPs. Select a mapping only after
 checking the actual device. A valid IP and supported version (3.3, 3.4, or 3.5)
 are required before import. Unsupported versions are skipped. Results report
 skipped entries, errors, and devices saved offline. The file can be up to 5 MB.

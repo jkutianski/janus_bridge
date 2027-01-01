@@ -15,6 +15,12 @@ extern const uint8_t recovery_html_start[] = { 'a' };
 extern const uint8_t recovery_html_end[] = { 'b' };
 extern const uint8_t auth_js_start[] = { 'a' };
 extern const uint8_t auth_js_end[] = { 'b' };
+extern const uint8_t auth_html_gz_start[] = { 'a' };
+extern const uint8_t auth_html_gz_end[] = { 'b' };
+extern const uint8_t recovery_html_gz_start[] = { 'a' };
+extern const uint8_t recovery_html_gz_end[] = { 'b' };
+extern const uint8_t auth_js_gz_start[] = { 'a' };
+extern const uint8_t auth_js_gz_end[] = { 'b' };
 
 namespace {
 int64_t now_us = 1000000;

@@ -7,9 +7,8 @@
 #include "oled_settings.h"
 #include "status_led.h"
 #include "bridge_reset.h"
-#include "dp_mapping.h"
 #include "dp_ids.h"
-#include "category_profiles_generated.h"
+#include "web_assets.h"
 
 #include <cstdio>
 #include <cstring>
@@ -48,6 +47,17 @@ extern const uint8_t app_js_start[] asm("_binary_app_js_start");
 extern const uint8_t app_js_end[] asm("_binary_app_js_end");
 extern const uint8_t qrcode_min_js_start[] asm("_binary_qrcode_min_js_start");
 extern const uint8_t qrcode_min_js_end[] asm("_binary_qrcode_min_js_end");
+extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
+extern const uint8_t favicon_svg_gz_start[] asm("_binary_favicon_svg_gz_start");
+extern const uint8_t favicon_svg_gz_end[] asm("_binary_favicon_svg_gz_end");
+extern const uint8_t styles_css_gz_start[] asm("_binary_styles_css_gz_start");
+extern const uint8_t styles_css_gz_end[] asm("_binary_styles_css_gz_end");
+extern const uint8_t app_js_gz_start[] asm("_binary_app_js_gz_start");
+extern const uint8_t app_js_gz_end[] asm("_binary_app_js_gz_end");
+extern const uint8_t qrcode_min_js_gz_start[] asm("_binary_qrcode_min_js_gz_start");
+extern const uint8_t qrcode_min_js_gz_end[] asm("_binary_qrcode_min_js_gz_end");
+extern const uint8_t mapping_rules_json_start[] asm("_binary_mapping_rules_json_start");
 
 namespace {
 
@@ -121,18 +131,6 @@ static int live_log_vprintf(const char *format, va_list args)
     return result;
 }
 
-esp_err_t send_embedded(httpd_req_t *request,
-                        const uint8_t *start,
-                        const uint8_t *end,
-                        const char *content_type)
-{
-    httpd_resp_set_type(request, content_type);
-    httpd_resp_set_hdr(request, "Cache-Control", "no-cache");
-    return httpd_resp_send(request,
-                           reinterpret_cast<const char *>(start),
-                           end - start);
-}
-
 esp_err_t send_json(httpd_req_t *request, cJSON *root, const char *error_message)
 {
     char *json = cJSON_PrintUnformatted(root);
@@ -150,28 +148,33 @@ esp_err_t send_json(httpd_req_t *request, cJSON *root, const char *error_message
 
 esp_err_t root_handler(httpd_req_t *request)
 {
-    return send_embedded(request, index_html_start, index_html_end, "text/html");
+    return send_embedded_asset(request, index_html_start, index_html_end, "text/html", false,
+                               index_html_gz_start, index_html_gz_end);
 }
 
 esp_err_t favicon_handler(httpd_req_t *request)
 {
-    return send_embedded(request, favicon_svg_start, favicon_svg_end, "image/svg+xml");
+    return send_embedded_asset(request, favicon_svg_start, favicon_svg_end, "image/svg+xml", true,
+                               favicon_svg_gz_start, favicon_svg_gz_end);
 }
 
 esp_err_t styles_handler(httpd_req_t *request)
 {
-    return send_embedded(request, styles_css_start, styles_css_end, "text/css");
+    return send_embedded_asset(request, styles_css_start, styles_css_end, "text/css", true,
+                               styles_css_gz_start, styles_css_gz_end);
 }
 
 esp_err_t javascript_handler(httpd_req_t *request)
 {
-    return send_embedded(request, app_js_start, app_js_end, "application/javascript");
+    return send_embedded_asset(request, app_js_start, app_js_end, "application/javascript", true,
+                               app_js_gz_start, app_js_gz_end);
 }
 
 esp_err_t qrcode_handler(httpd_req_t *request)
 {
-    return send_embedded(request, qrcode_min_js_start, qrcode_min_js_end,
-                         "application/javascript");
+    return send_embedded_asset(request, qrcode_min_js_start, qrcode_min_js_end,
+                               "application/javascript", true,
+                               qrcode_min_js_gz_start, qrcode_min_js_gz_end);
 }
 
 esp_err_t reboot_post_handler(httpd_req_t *request)
@@ -250,9 +253,7 @@ esp_err_t devices_get_handler(httpd_req_t *request)
         for (uint16_t slot = 0; slot < TUYA_DPS_PER_DEVICE; ++slot) {
             cJSON_AddItemToArray(dp_ids_json,
                                  cJSON_CreateNumber(device.dp_id[slot]));
-            const uint16_t endpoint_id = device.profile[0] && slot < device.dp_count
-                                             ? device.matter_ep[0]
-                                             : device.matter_ep[slot];
+            const uint16_t endpoint_id = device.matter_ep[slot];
             if (endpoint_id != 0) {
                 cJSON *dp = cJSON_CreateObject();
                 cJSON_AddNumberToObject(dp, "dp", device.dp_id[slot]);
@@ -266,16 +267,40 @@ esp_err_t devices_get_handler(httpd_req_t *request)
                                 device.dp_count > 0 ? device.dp_count : dp_count);
         cJSON_AddStringToObject(item, "type",
                                 device.type[0] ? device.type : "onoff");
-        cJSON_AddStringToObject(item, "profile", device.profile);
-        const auto *profile = bridge::profiles::find(tuya_bridge_profiles(), device.profile);
-        if (profile &&
-            (!cJSON_AddStringToObject(item, "supportLevel", bridge::profiles::support_name(profile->support)) ||
-             !cJSON_AddStringToObject(item, "matterType",
-                                      strcmp(profile->type, "rgb") == 0 ? "dimmable" : profile->type))) {
-            cJSON_Delete(item);
-            cJSON_Delete(root);
-            return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                       "Unable to encode device profile");
+        if (device.mapping_count) {
+            cJSON *mappings = bridge::device_mappings_json(device.mappings, device.mapping_count);
+            if (!mappings || !cJSON_AddItemToObject(item, "mappings", mappings)) {
+                cJSON_Delete(mappings);
+                cJSON_Delete(item);
+                cJSON_Delete(root);
+                return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                           "Unable to encode device mappings");
+            }
+            for (uint8_t slot = 0; slot < device.mapping_count; ++slot) {
+                const auto &mapping = device.mappings[slot];
+                if (mapping.role != bridge::MappingRole::relay_status &&
+                    mapping.role != bridge::MappingRole::light_mode) continue;
+                const bool relay = mapping.role == bridge::MappingRole::relay_status;
+                const char *state = relay ? device.relay_status : device.light_mode;
+                cJSON *setting = cJSON_AddObjectToObject(item, relay ? "relayStatus" : "lightMode");
+                cJSON *options = setting ? cJSON_AddArrayToObject(setting, "options") : nullptr;
+                bool ok = setting && options && cJSON_AddBoolToObject(setting, "command", true) &&
+                          (state[0] ? cJSON_AddStringToObject(setting, "value", state)
+                                    : cJSON_AddNullToObject(setting, "value"));
+                for (unsigned option = 0; ok && option < 3; ++option) {
+                    cJSON *value = cJSON_CreateString(mapping.values[option]);
+                    if (!value || !cJSON_AddItemToArray(options, value)) {
+                        cJSON_Delete(value);
+                        ok = false;
+                    }
+                }
+                if (!ok) {
+                    cJSON_Delete(item);
+                    cJSON_Delete(root);
+                    return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                               "Unable to encode device settings");
+                }
+            }
         }
         cJSON_AddItemToArray(items, item);
     }
@@ -303,12 +328,10 @@ esp_err_t devices_export_handler(httpd_req_t *request)
                                        "Unable to read device for export");
         }
         if (!device.dev_id[0]) continue;
-        const auto *profile = device.profile[0]
-            ? bridge::profiles::find(tuya_bridge_profiles(), device.profile) : nullptr;
         const uint8_t version = static_cast<uint8_t>(device.version);
         if (strlen(device.local_key) != 16 || !device.ip[0] ||
             device.dp_count == 0 || device.dp_count > TUYA_DPS_PER_DEVICE ||
-            version < 33 || version > 35 || (device.profile[0] && !profile)) {
+            version < 33 || version > 35) {
             cJSON_Delete(items);
             return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
                                        "Device configuration cannot be exported");
@@ -325,14 +348,21 @@ esp_err_t devices_export_handler(httpd_req_t *request)
             !cJSON_AddStringToObject(item, "ip", device.ip) ||
             !cJSON_AddStringToObject(item, "version", version_text) ||
             !cJSON_AddNumberToObject(metadata, "schemaVersion", 1) ||
-            !cJSON_AddStringToObject(metadata, "type", device.type[0] ? device.type : "onoff") ||
-            !cJSON_AddStringToObject(metadata, "profile", device.profile) ||
-            (profile && !cJSON_AddNumberToObject(metadata, "profileFingerprint",
-                                                bridge::profiles::fingerprint(*profile)))) {
+            !cJSON_AddStringToObject(metadata, "type", device.type[0] ? device.type : "onoff")) {
             cJSON_Delete(item);
             cJSON_Delete(items);
             return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
                                        "Unable to encode devices");
+        }
+        if (device.mapping_count) {
+            cJSON *mappings = bridge::device_mappings_json(device.mappings, device.mapping_count);
+            if (!mappings || !cJSON_AddItemToObject(metadata, "mappings", mappings)) {
+                cJSON_Delete(mappings);
+                cJSON_Delete(item);
+                cJSON_Delete(items);
+                return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                           "Unable to encode device mappings");
+            }
         }
         for (uint16_t slot = 0; slot < device.dp_count; ++slot) {
             cJSON *dp = cJSON_CreateNumber(device.dp_id[slot]);
@@ -354,83 +384,10 @@ esp_err_t devices_export_handler(httpd_req_t *request)
     return send_json(request, items, "Unable to encode devices");
 }
 
-esp_err_t profiles_get_handler(httpd_req_t *request)
-{
-    cJSON *root = cJSON_CreateObject();
-    cJSON *items = root ? cJSON_AddArrayToObject(root, "profiles") : nullptr;
-    if (!items) {
-        cJSON_Delete(root);
-        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                  "Unable to encode DP profiles");
-    }
-    for (const auto &profile : tuya_bridge_profiles()) {
-        cJSON *item = cJSON_CreateObject();
-        if (!item || !cJSON_AddStringToObject(item, "id", profile.id) ||
-            !cJSON_AddStringToObject(item, "name", profile.name) ||
-            !cJSON_AddStringToObject(item, "type", profile.type) ||
-            !cJSON_AddNumberToObject(item, "fingerprint", bridge::profiles::fingerprint(profile)) ||
-            !cJSON_AddStringToObject(item, "supportLevel", bridge::profiles::support_name(profile.support)) ||
-            !cJSON_AddStringToObject(item, "matterType",
-                                     strcmp(profile.type, "rgb") == 0 ? "dimmable" : profile.type)) {
-            cJSON_Delete(item);
-            cJSON_Delete(root);
-            return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                      "Unable to encode DP profiles");
-        }
-        cJSON *dps = cJSON_AddArrayToObject(item, "dpIds");
-        cJSON *mappings = cJSON_AddArrayToObject(item, "mappings");
-        if (!dps || !mappings) {
-            cJSON_Delete(item);
-            cJSON_Delete(root);
-            return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                      "Unable to encode DP profiles");
-        }
-        for (uint8_t i = 0; i < profile.count; ++i) {
-            const auto &mapping = profile.mappings[i];
-            cJSON *dp = cJSON_CreateNumber(mapping.dp);
-            if (!dp || !cJSON_AddItemToArray(dps, dp)) {
-                cJSON_Delete(dp);
-                cJSON_Delete(item);
-                cJSON_Delete(root);
-                return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                          "Unable to encode DP profiles");
-            }
-            const char *role = nullptr;
-            switch (mapping.role) {
-            case bridge::profiles::Role::onoff: role = "onoff"; break;
-            case bridge::profiles::Role::level: role = "level"; break;
-            case bridge::profiles::Role::position: role = "position"; break;
-            case bridge::profiles::Role::contact: role = "contact"; break;
-            case bridge::profiles::Role::motion: role = "motion"; break;
-            }
-            cJSON *entry = cJSON_CreateObject();
-            if (!entry || !role ||
-                !cJSON_AddStringToObject(entry, "role", role) ||
-                !cJSON_AddNumberToObject(entry, "dp", mapping.dp) ||
-                !cJSON_AddBoolToObject(entry, "report", mapping.report) ||
-                !cJSON_AddBoolToObject(entry, "command", mapping.command) ||
-                !cJSON_AddItemToArray(mappings, entry)) {
-                cJSON_Delete(entry);
-                cJSON_Delete(item);
-                cJSON_Delete(root);
-                return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                          "Unable to encode DP profiles");
-            }
-        }
-        if (!cJSON_AddItemToArray(items, item)) {
-            cJSON_Delete(item);
-            cJSON_Delete(root);
-            return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                      "Unable to encode DP profiles");
-        }
-    }
-    return send_json(request, root, "Unable to encode DP profiles");
-}
-
-esp_err_t categories_get_handler(httpd_req_t *request)
+esp_err_t mapping_rules_get_handler(httpd_req_t *request)
 {
     httpd_resp_set_type(request, "application/json");
-    return httpd_resp_sendstr(request, kCategoryProfilesJson);
+    return httpd_resp_sendstr(request, reinterpret_cast<const char *>(mapping_rules_json_start));
 }
 
 esp_err_t read_request_json(httpd_req_t *request, cJSON **root)
@@ -597,11 +554,12 @@ esp_err_t devices_post_handler(httpd_req_t *request)
     cJSON *type = cJSON_GetObjectItem(body, "type");
     cJSON *dp_count = cJSON_GetObjectItem(body, "dpCount");
     cJSON *dp_ids_json = cJSON_GetObjectItem(body, "dpIds");
-    cJSON *profile_json = cJSON_GetObjectItem(body, "profile");
+    cJSON *mappings_json = cJSON_GetObjectItemCaseSensitive(body, "mappings");
 
     if (!ip || !cJSON_IsString(ip) || ip->valuestring[0] == '\0' ||
         !id || !cJSON_IsString(id) || id->valuestring[0] == '\0' ||
-        !key || !cJSON_IsString(key) || strlen(key->valuestring) != 16) {
+        (key && (!cJSON_IsString(key) || (key->valuestring && strlen(key->valuestring) != 0 &&
+                                          strlen(key->valuestring) != 16)))) {
         cJSON_Delete(body);
         httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
                             "ip, id and a 16-byte key are required");
@@ -669,23 +627,20 @@ esp_err_t devices_post_handler(httpd_req_t *request)
         return httpd_resp_sendstr(request, "{\"error\":\"capacity\"}");
     }
 
-    if ((profile_json && !cJSON_IsString(profile_json)) ||
-        (!profile_json && selected.profile[0])) {
+    const char *local_key = key && cJSON_IsString(key) ? key->valuestring : "";
+    if (!local_key[0] && selected.dev_id[0]) {
+        local_key = selected.local_key;
+    }
+    if (strlen(local_key) != 16) {
         cJSON_Delete(body);
-        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid profile");
+        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                            "A 16-byte key is required for new devices");
         return ESP_FAIL;
     }
-    const char *profile_id = profile_json ? profile_json->valuestring : "";
-    if (profile_id[0] && !bridge::profiles::find(tuya_bridge_profiles(), profile_id)) {
+
+    if (cJSON_GetObjectItemCaseSensitive(body, "profile")) {
         cJSON_Delete(body);
-        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Unknown profile");
-        return ESP_FAIL;
-    }
-    if (selected.dev_id[0] && strcmp(selected.profile, profile_id) != 0) {
-        cJSON_Delete(body);
-        httpd_resp_set_status(request, "409 Conflict");
-        httpd_resp_set_type(request, "application/json");
-        return httpd_resp_sendstr(request, "{\"error\":\"profile_change_requires_recreate\"}");
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "DP profiles are not supported");
     }
 
     tuya_protocol_version protocol = tuya_protocol_version::V33;
@@ -704,18 +659,37 @@ esp_err_t devices_post_handler(httpd_req_t *request)
         httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid DP count or IDs");
         return ESP_FAIL;
     }
+    bridge::DeviceMapping mappings[TUYA_DPS_PER_DEVICE]{};
+    uint8_t mapping_count = 0;
+    if (mappings_json) {
+        if (!bridge::parse_device_mappings(mappings_json, mappings, mapping_count) ||
+            mapping_count != dps) {
+            cJSON_Delete(body);
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid device mappings");
+        }
+        for (uint8_t slot = 0; slot < mapping_count; ++slot) {
+            if (mappings[slot].dp != dp_ids[slot]) {
+                cJSON_Delete(body);
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Mapping DP IDs do not match");
+            }
+        }
+    } else if (selected.mapping_count) {
+        mapping_count = selected.mapping_count;
+        memcpy(mappings, selected.mappings, sizeof(mappings));
+    }
     DeviceChangeRecovery recovery;
     err = tuya_bridge_set_device(
         dev_idx,
         ip->valuestring,
         id->valuestring,
-        key->valuestring,
+        local_key,
         protocol,
         name && cJSON_IsString(name) ? name->valuestring : id->valuestring,
         type && cJSON_IsString(type) ? type->valuestring : "onoff",
         dps,
         dp_ids,
-        profile_id,
+        mappings,
+        mapping_count,
         recovery);
     cJSON_Delete(body);
     if (err != ESP_OK) {
@@ -741,6 +715,47 @@ esp_err_t devices_control_handler(httpd_req_t *request)
         return err;
     }
 
+    constexpr char prefix[] = "/api/devices/";
+    if (strncmp(request->uri, prefix, sizeof(prefix) - 1) != 0) {
+        cJSON_Delete(body);
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid control URI");
+    }
+    const char *index_start = request->uri + sizeof(prefix) - 1;
+    char *end = nullptr;
+    unsigned long dev_idx = strtoul(index_start, &end, 10);
+    if (*index_start < '0' || *index_start > '9' || dev_idx >= TUYA_DEVICE_COUNT) {
+        cJSON_Delete(body);
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid device index");
+    }
+    if (strncmp(end, "/settings", sizeof("/settings") - 1) == 0 &&
+        (end[sizeof("/settings") - 1] == '\0' || end[sizeof("/settings") - 1] == '?')) {
+        const cJSON *setting = cJSON_GetObjectItemCaseSensitive(body, "setting");
+        const cJSON *value = cJSON_GetObjectItemCaseSensitive(body, "value");
+        const cJSON *device_id = cJSON_GetObjectItemCaseSensitive(body, "id");
+        if (!cJSON_IsString(setting) || !cJSON_IsString(value) ||
+            !cJSON_IsString(device_id) || !device_id->valuestring[0]) {
+            cJSON_Delete(body);
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid setting");
+        }
+        bridge::MappingRole role;
+        if (strcmp(setting->valuestring, "relayStatus") == 0) role = bridge::MappingRole::relay_status;
+        else if (strcmp(setting->valuestring, "lightMode") == 0) role = bridge::MappingRole::light_mode;
+        else {
+            cJSON_Delete(body);
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Unknown setting");
+        }
+        err = tuya_bridge_send_setting(static_cast<uint16_t>(dev_idx), role,
+                                       device_id->valuestring, value->valuestring);
+        cJSON_Delete(body);
+        if (err != ESP_OK) {
+            ESP_LOGW(kTag, "Unable to send device setting: %s", esp_err_to_name(err));
+            return httpd_resp_send_err(request, err == ESP_ERR_NOT_SUPPORTED ? HTTPD_404_NOT_FOUND :
+                err == ESP_ERR_INVALID_ARG ? HTTPD_400_BAD_REQUEST : HTTPD_500_INTERNAL_SERVER_ERROR,
+                "Unable to send device setting");
+        }
+        httpd_resp_set_type(request, "application/json");
+        return httpd_resp_sendstr(request, "{\"ok\":true}");
+    }
     cJSON *on = cJSON_GetObjectItem(body, "on");
     if (!on || (!cJSON_IsBool(on) && !cJSON_IsNumber(on))) {
         cJSON_Delete(body);
@@ -752,16 +767,6 @@ esp_err_t devices_control_handler(httpd_req_t *request)
                         ? cJSON_IsTrue(on)
                         : on->valueint != 0;
 
-    constexpr char prefix[] = "/api/devices/";
-    if (strncmp(request->uri, prefix, sizeof(prefix) - 1) != 0) {
-        cJSON_Delete(body);
-        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
-                            "Invalid control URI");
-        return ESP_FAIL;
-    }
-    const char *index_start = request->uri + sizeof(prefix) - 1;
-    char *end = nullptr;
-    unsigned long dev_idx = strtoul(index_start, &end, 10);
     cJSON_Delete(body);
     if (*index_start < '0' || *index_start > '9' ||
         strncmp(end, "/control", sizeof("/control") - 1) != 0 ||
@@ -770,12 +775,6 @@ esp_err_t devices_control_handler(httpd_req_t *request)
                             "Invalid control URI");
         return ESP_FAIL;
     }
-    if (dev_idx >= TUYA_DEVICE_COUNT) {
-        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
-                            "Invalid device index");
-        return ESP_FAIL;
-    }
-
     tuya_device_snapshot device{};
     if (tuya_bridge_get_device(static_cast<uint16_t>(dev_idx), device) != ESP_OK ||
         device.dev_id[0] == '\0' ||
@@ -1252,8 +1251,7 @@ esp_err_t tuya_web_server_start(void)
         {"/app.js", HTTP_GET, javascript_handler, nullptr},
         {"/qrcode.min.js", HTTP_GET, qrcode_handler, nullptr},
         {"/api/devices", HTTP_GET, devices_get_handler, nullptr},
-        {"/api/profiles", HTTP_GET, profiles_get_handler, nullptr},
-        {"/api/categories", HTTP_GET, categories_get_handler, nullptr},
+        {"/api/mapping-rules", HTTP_GET, mapping_rules_get_handler, nullptr},
         {"/api/devices", HTTP_POST, devices_post_handler, nullptr},
         {"/api/devices/export", HTTP_POST, devices_export_handler, nullptr},
         {"/api/devices/*", HTTP_DELETE, devices_delete_handler, nullptr},

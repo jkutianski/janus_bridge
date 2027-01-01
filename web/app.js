@@ -8,13 +8,21 @@ const typeNames = {
 };
 
 const typeIcons = {
-  onoff: "💡",
-  outlet: "⏻",
-  dimmable: "🔆",
-  rgb: "🌈",
-  cover: "▥",
-  sensor: "⚡"
+  onoff: "lightbulb",
+  outlet: "outlet",
+  dimmable: "brightness_6",
+  rgb: "palette",
+  cover: "roller_shades",
+  sensor: "window_sensor"
 };
+
+function deviceTypeIcon(type) {
+  const icon = typeIcons[type] || "devices_other";
+  if (["onoff", "outlet", "dimmable", "rgb", "cover", "sensor"].includes(type)) {
+    return `<span class="material-symbols-outlined" aria-hidden="true">${icon}</span>`;
+  }
+  return icon;
+}
 
 let devices = [];
 let systemStatus = null;
@@ -43,9 +51,9 @@ let displayedMatterQr;
 let maintenanceActive = false;
 let bridgeActionPending = false;
 let otaMaxBytes = 0;
-let deviceProfiles = [];
 let deviceLoadGeneration = 0;
 let latestDeviceLoad = null;
+const pendingDeviceSettings = new Map();
 
 async function apiFetch(url, options = {}) {
   const response = await fetch(url, {
@@ -121,7 +129,11 @@ function loadRealData({ skipStatus = false } = {}) {
     } catch (error) {
       if (generation !== deviceLoadGeneration) return latestDeviceLoad ?? false;
       console.warn("Unable to update bridge status", error);
-      devices = devices.map(device => ({ ...device, powerState: null }));
+      devices = devices.map(device => ({
+        ...device, powerState: null,
+        ...(device.relayStatus ? { relayStatus: { ...device.relayStatus, value: null, command: false } } : {}),
+        ...(device.lightMode ? { lightMode: { ...device.lightMode, value: null, command: false } } : {})
+      }));
       return false;
     }
   })();
@@ -137,7 +149,9 @@ async function refreshSummary() {
     await loadRealData({ skipStatus: diagnosticsActive() });
     const activeNav = document.querySelector(".nav-item.active");
     const page = activeNav ? activeNav.dataset.page : "dashboard";
-    pageRenderers[page]();
+    if (!(page === "devices" && document.activeElement?.closest?.(".device-setting"))) {
+      pageRenderers[page]();
+    }
   } finally {
     summaryRefreshPending = false;
   }
@@ -149,7 +163,8 @@ function diagnosticsActive() {
 }
 
 function endpointCount() {
-  return devices.reduce((total, device) => total + (device.profile ? 1 : (Number(device.dpCount) || 0)), 0);
+  return devices.reduce((total, device) => total + (device.mappings
+    ? device.mappings.filter(mapping => mapping.role === "onoff").length : (Number(device.dpCount) || 0)), 0);
 }
 
 function escapeHtml(value) {
@@ -158,16 +173,6 @@ function escapeHtml(value) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-}
-
-function profileNotice(device) {
-  if (!device.profile && !device.id) return "";
-  if (device.type === "rgb" && device.matterType === "dimmable") {
-    return "Partial support: color is not translated; Matter exposes a dimmable light.";
-  }
-  if (device.supportLevel === "partial") return "Partial profile support; check supported functions.";
-  if (device.supportLevel === "experimental") return "Experimental profile; verify compatibility.";
-  return "";
 }
 
 function validImportIp(value) {
@@ -218,47 +223,285 @@ function suggestTinyTuyaDevice(entry) {
   return { type, category, unsupported, dpIds: dpIds.length <= 4 ? dpIds : [], tooManyDps: dpIds.length > 4 };
 }
 
-function categoryProfiles(category, profiles, categories) {
-  if (!categories) return null;
-  const mapping = categories.find(item => item.categoryCode === category);
-  if (mapping) return profiles.filter(profile => mapping.janusProfiles.includes(profile.id));
-  if (["dsd", "sxd"].includes(category)) {
-    return profiles.filter(profile => ["onoff", "dimmable", "rgb"].includes(profile.type));
+function compileMappingRules(data) {
+  if (!data || data.schemaVersion !== 1 || !Array.isArray(data.rules) || !data.rules.length)
+    throw new Error("Invalid mapping rules");
+  const ids = new Set();
+  return data.rules.map(rule => {
+    const match = rule?.match;
+    const requiredValues = {
+      onoff: ["on", "off"], level: ["min", "max", "scale", "step"],
+      relay_status: ["off", "on", "previous"],
+      light_mode: ["follows_relay", "inverse_relay", "always_off"]
+    };
+    if (!rule || typeof rule.id !== "string" || !/^[a-z0-9_]{1,48}$/.test(rule.id) ||
+        ids.has(rule.id) || !match || typeof match !== "object" || Array.isArray(match) ||
+        Object.keys(match).some(key => !["category", "product_id", "codePattern", "type"].includes(key)) ||
+        Object.values(match).some(value => typeof value !== "string" || !value || value.length > 128) ||
+        !["onoff", "level", "relay_status", "light_mode"].includes(rule.role) ||
+        rule.target !== (["onoff", "level"].includes(rule.role) ? "matter" : "web") ||
+        !rule.values || typeof rule.values !== "object" || Array.isArray(rule.values) ||
+        !requiredValues[rule.role] ||
+        Object.keys(rule.values).length !== requiredValues[rule.role].length ||
+        requiredValues[rule.role].some(key => !Object.prototype.hasOwnProperty.call(rule.values, key)) ||
+        (rule.role === "level"
+          ? Object.keys(rule.values).some(key => !["min", "max", "scale", "step"].includes(key)) ||
+            !["min", "max", "scale", "step"].every(key => Number.isSafeInteger(rule.values[key])) ||
+            rule.values.min < -1000000 || rule.values.max > 1000000 ||
+            rule.values.min >= rule.values.max || rule.values.step <= 0 ||
+            rule.values.step > rule.values.max - rule.values.min ||
+            rule.values.scale < -6 || rule.values.scale > 6
+          : Object.values(rule.values).some(value => rule.role === "onoff"
+              ? typeof value !== "boolean" : typeof value !== "string" || !value ||
+                new TextEncoder().encode(value).length > 15 || value.includes("\0")) ||
+            new Set(Object.values(rule.values)).size !== Object.values(rule.values).length))
+      throw new Error("Invalid mapping rule");
+    ids.add(rule.id);
+    let pattern = null;
+    if (Object.prototype.hasOwnProperty.call(match, "codePattern")) pattern = new RegExp(match.codePattern);
+    return { ...rule, pattern };
+  });
+}
+
+function previewMappingRules(entries, rules) {
+  if (!Array.isArray(entries) || entries.length > 1000) throw new Error("Invalid device list");
+  return entries.map((entry, index) => {
+    const name = typeof entry?.name === "string" && entry.name.trim()
+      ? Array.from(entry.name.trim()).slice(0, 100).join("") : `Entry ${index + 1}`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        !entry.mapping || typeof entry.mapping !== "object" || Array.isArray(entry.mapping))
+      return { name, error: "No valid TinyTuya mapping", mappings: [] };
+    if (entry.sub === true || Object.prototype.hasOwnProperty.call(entry, "parent"))
+      return { name, error: "Subdevices are not supported", mappings: [] };
+    const items = Object.entries(entry.mapping);
+    if (items.length > 256) return { name, error: "Too many DPs to preview", mappings: [] };
+    const mappings = items.map(([dp, info]) => {
+      if (!/^[1-9]\d*$/.test(dp) || Number(dp) > 65535 ||
+          !info || typeof info !== "object" || Array.isArray(info) ||
+          typeof info.code !== "string" || !info.code || info.code.length > 128 ||
+          typeof info.type !== "string" || !info.type || info.type.length > 128)
+        return { dp: Array.from(dp).slice(0, 20).join(""), error: "Invalid DP metadata" };
+      const candidates = rules.filter(rule => {
+        const match = rule.match;
+        return (!Object.prototype.hasOwnProperty.call(match, "category") || entry.category === match.category) &&
+          (!Object.prototype.hasOwnProperty.call(match, "product_id") || entry.product_id === match.product_id) &&
+          (!rule.pattern || rule.pattern.test(info.code)) &&
+          (!Object.prototype.hasOwnProperty.call(match, "type") || match.type.toLowerCase() === info.type.toLowerCase());
+      });
+      if (!candidates.length) return { dp, code: info.code, error: "No matching rule" };
+      const score = rule => ["product_id", "category", "codePattern", "type"]
+        .reduce((total, key) => total * 2 + Number(Object.prototype.hasOwnProperty.call(rule.match, key)), 0);
+      const best = Math.max(...candidates.map(score));
+      const winners = candidates.filter(rule => score(rule) === best);
+      const matches = candidates.map(rule => {
+        const range = info.values?.range;
+        const mismatch = info.type.toLowerCase() === "enum" && Array.isArray(range) &&
+          Object.values(rule.values).some(value => !range.includes(value));
+        let rangeWarning = "";
+        if (info.type.toLowerCase() === "enum" &&
+            (!Array.isArray(range) || range.some(value => typeof value !== "string"))) {
+          rangeWarning = "Enum range metadata is unavailable; verify locally.";
+        }
+        if (rule.role === "level") {
+          const values = info.values;
+          const fields = ["min", "max", "scale", "step"];
+          if (!values || typeof values !== "object" || Array.isArray(values) ||
+              fields.some(field => !Number.isSafeInteger(values[field]))) {
+            rangeWarning = "Brightness range metadata is incomplete; verify locally.";
+          } else if (fields.some(field => values[field] !== rule.values[field])) {
+            rangeWarning = "Brightness range differs from the rule; verify locally.";
+          }
+        }
+        const priority = score(rule) !== best ? "Alternative" :
+          winners.length === 1 ? "Preferred" : "Ambiguous";
+        return { rule, mismatch, rangeWarning, priority };
+      });
+      if (winners.length !== 1)
+        return { dp, code: info.code, error: "Ambiguous rules; review required", matches };
+      return { dp, code: info.code, ...matches.find(match => match.rule === winners[0]), matches };
+    });
+    const matterCount = mappings.filter(item => item.rule?.role === "onoff").length;
+    const levelCount = mappings.filter(item => item.rule?.role === "level").length;
+    return { name, mappings, matterCount, levelCount };
+  });
+}
+
+function renderMappingResults(preview) {
+  if (preview.error) return `<p>${escapeHtml(preview.error)}</p>`;
+  if (!preview.mappings.length) return "<p>No DPs in the TinyTuya mapping.</p>";
+  return renderMappingTable(preview, []);
+}
+
+function mappingValuesText(values) {
+  return Object.entries(values || {}).map(([name, value]) =>
+    `${escapeHtml(name)}: ${escapeHtml(typeof value === "string" ? value : String(value))}`).join(", ");
+}
+
+function renderMappingTable(preview, resolvedMappings) {
+  if (preview.error) return `<p>${escapeHtml(preview.error)}</p>`;
+  if (!preview.mappings.length) return "<p>No DPs in the TinyTuya mapping.</p>";
+  const warnings = [
+    preview.matterCount > 4 ? "More than four Matter channels; review required." : "",
+    preview.levelCount && (preview.matterCount !== 1 || preview.levelCount !== 1)
+      ? "Brightness needs an unambiguous switch association; review required." : ""
+  ].filter(Boolean);
+  const rows = preview.mappings.map(item => {
+    const resolvedIndex = resolvedMappings.findIndex(mapping =>
+      String(mapping.dp) === String(item.dp));
+    const enabled = resolvedIndex >= 0;
+    const preferred = item.rule && !item.error;
+    let target = "none";
+    let values = "";
+    if (preferred) {
+      target = `${item.rule.target} (${item.rule.id})`;
+      values = mappingValuesText(item.rule.values);
+    } else if (item.error && item.error !== "No matching rule") {
+      if (item.matches?.length) {
+        values = item.matches.map(match =>
+          `${escapeHtml(match.priority)}: ${escapeHtml(match.rule.role)} -> ` +
+          `${escapeHtml(match.rule.target)} (${escapeHtml(match.rule.id)}); ` +
+          mappingValuesText(match.rule.values)).join(" | ");
+      }
+    }
+    if (item.mismatch) values += `${values ? " " : ""}${escapeHtml("Range differs; verify locally.")}`;
+    if (item.rangeWarning) values += `${values ? " " : ""}${escapeHtml(item.rangeWarning)}`;
+    return `
+      <tr>
+        <td><input type="checkbox" data-import-mapping="${resolvedIndex}"${enabled ? " checked" : " disabled"}></td>
+        <td>${escapeHtml(item.dp)}</td>
+        <td>${escapeHtml(item.code || "")}</td>
+        <td>${escapeHtml(target)}</td>
+        <td>${values}</td>
+      </tr>`;
+  }).join("");
+  return `
+    ${warnings.map(warning => `<p>${escapeHtml(warning)}</p>`).join("")}
+    <div class="import-mapping-table-wrap">
+      <table class="import-mapping-table">
+        <thead><tr><th>Enable</th><th>DP</th><th>Device Code</th><th>Target</th><th>Values</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+function renderDeviceMappingEditor(device) {
+  const editor = document.getElementById("device-mapping-editor");
+  if (!editor) return;
+  if (!device?.mappings?.length) {
+    editor.hidden = true;
+    editor.replaceChildren();
+    return;
   }
-  return null;
+  editor.hidden = false;
+  const roleOptions = [
+    ["onoff", "onoff"],
+    ["level", "level"],
+    ["relay_status", "relay_status"],
+    ["light_mode", "light_mode"]
+  ];
+  editor.innerHTML = `
+    <strong>DP mappings</strong>
+    <div class="import-mapping-table-wrap">
+      <table class="import-mapping-table device-mapping-table">
+        <thead><tr><th>Enable</th><th>DP</th><th>Device Code</th><th>Target</th><th>Values</th></tr></thead>
+        <tbody>${device.mappings.map((mapping, index) => {
+          const target = ["onoff", "level"].includes(mapping.role) ? "matter" : "web";
+          const values = mapping.role === "onoff"
+            ? {
+                on: mapping.values?.on ?? (typeof mapping.invert === "boolean" ? !mapping.invert : true),
+                off: mapping.values?.off ?? (typeof mapping.invert === "boolean" ? mapping.invert : false)
+              }
+            : mapping.role === "level"
+              ? { min: mapping.min, max: mapping.max, scale: mapping.scale, step: mapping.step }
+              : mapping.role === "relay_status"
+                ? {
+                    off: mapping.values?.off ?? mapping.values?.[0] ?? "",
+                    on: mapping.values?.on ?? mapping.values?.[1] ?? "",
+                    previous: mapping.values?.previous ?? mapping.values?.[2] ?? ""
+                  }
+                : {
+                    follows_relay: mapping.values?.follows_relay ?? mapping.values?.[0] ?? "",
+                    inverse_relay: mapping.values?.inverse_relay ?? mapping.values?.[1] ?? "",
+                    always_off: mapping.values?.always_off ?? mapping.values?.[2] ?? ""
+                  };
+          const code = target === "matter" ? mapping.role : mapping.role;
+          return `<tr data-edit-mapping="${index}">
+            <td><input type="checkbox" data-edit-mapping-enabled checked></td>
+            <td><input type="number" min="1" max="65535" data-edit-mapping-dp value="${mapping.dp}"></td>
+            <td>${escapeHtml(code)}</td>
+            <td>
+              <select data-edit-mapping-role>
+                ${roleOptions.map(([value, label]) =>
+                  `<option value="${value}"${mapping.role === value ? " selected" : ""}>${label}</option>`).join("")}
+              </select>
+              <small data-edit-mapping-target>${target}</small>
+            </td>
+            <td><input type="text" data-edit-mapping-values value="${escapeHtml(JSON.stringify(values))}"></td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table>
+    </div>
+    <small>Changing mappings may change Matter endpoints. Confirm all values before saving.</small>`;
+
+  editor.querySelectorAll("[data-edit-mapping-role]").forEach(select => {
+    select.addEventListener("change", () => {
+      const row = select.closest("[data-edit-mapping]");
+      const target = ["onoff", "level"].includes(select.value) ? "matter" : "web";
+      row.querySelector("[data-edit-mapping-target]").textContent = target;
+      const values = row.querySelector("[data-edit-mapping-values]");
+      if (select.value === "onoff") values.value = '{"on":true,"off":false}';
+      else if (select.value === "level") values.value = '{"min":0,"max":254,"scale":0,"step":1}';
+      else if (select.value === "relay_status") values.value = '{"off":"off","on":"on","previous":"memory"}';
+      else values.value = '{"follows_relay":"relay","inverse_relay":"pos","always_off":"none"}';
+    });
+  });
 }
 
-function matchingTinyTuyaProfiles(entry, profiles, category, categories = null) {
-  const mapping = entry.mapping;
-  if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) return [];
-  const codes = {
-    onoff: /^switch(?:_led|_[1-9]\d*)?$/,
-    level: /^bright_value(?:_v2)?$/,
-    position: /^(?:percent_control|percent_state)$/,
-    motion: /^control$/,
-    contact: /^(?:doorcontact_state|door_contact_state)$/
-  };
-  const candidates = categoryProfiles(category, profiles, categories) ?? profiles;
-  return candidates.filter(profile =>
-    Array.isArray(profile.mappings) && profile.mappings.length > 0 &&
-    profile.mappings.every(spec => {
-      const dp = mapping[String(spec.dp)];
-      if (!dp || typeof dp !== "object" || Array.isArray(dp) ||
-          typeof dp.code !== "string" || typeof dp.type !== "string" ||
-          !codes[spec.role]?.test(dp.code)) return false;
-      const type = dp.type.toLowerCase();
-      const expectedType = spec.role === "motion" ? "enum" :
-        (spec.role === "onoff" || spec.role === "contact" ? "boolean" : "integer");
-      if (type !== expectedType) return false;
-      if (spec.role === "position" &&
-          ((dp.code === "percent_control" && spec.report) ||
-           (dp.code === "percent_state" && spec.command))) return false;
-      return true;
-    })
-  ).map(profile => profile.id);
+function selectedRuleMappings(preview) {
+  if (!preview || preview.error) return [];
+  const matches = preview.mappings.filter(item => item.rule && !item.error);
+  const switches = matches.filter(item => item.rule.role === "onoff");
+  const levels = matches.filter(item => item.rule.role === "level");
+  const roles = new Set();
+  return matches.filter(item => {
+    const role = item.rule.role;
+    if (role === "level" && (switches.length !== 1 || levels.length !== 1)) return false;
+    if (role !== "onoff") {
+      if (roles.has(role)) return false;
+      roles.add(role);
+    }
+    return true;
+  }).slice(0, 4).map(item => ({ dp: Number(item.dp), role: item.rule.role, values: item.rule.values }));
 }
 
-function collectTinyTuyaDevices(entries, existing, profiles = [], categories = null) {
+function validSavedMappings(mappings, dpIds, type) {
+  if (!Array.isArray(mappings) || mappings.length !== dpIds.length || !mappings.length || mappings.length > 4)
+    return false;
+  try {
+    compileMappingRules({ schemaVersion: 1, rules: mappings.map((mapping, index) => ({
+      id: `saved_${index}`, match: {}, role: mapping.role,
+      target: ["onoff", "level"].includes(mapping.role) ? "matter" : "web",
+      values: mapping.values
+    })) });
+  } catch {
+    return false;
+  }
+  if (mappings.some((mapping, index) => mapping.dp !== dpIds[index])) return false;
+  const switches = mappings.filter(mapping => mapping.role === "onoff").length;
+  const levels = mappings.filter(mapping => mapping.role === "level").length;
+  if (!switches || levels > 1 || (levels && switches !== 1)) return false;
+  if (["relay_status", "light_mode"].some(role => mappings.filter(mapping => mapping.role === role).length > 1))
+    return false;
+  return levels ? type === "dimmable" : ["onoff", "outlet"].includes(type);
+}
+
+async function loadMappingRules() {
+  const response = await apiFetch("/api/mapping-rules", { cache: "no-store" });
+  if (!response.ok) throw new Error("Unable to retrieve mapping rules.");
+  return compileMappingRules(await response.json());
+}
+
+function collectTinyTuyaDevices(entries, existing, mappingRules = null) {
   if (!Array.isArray(entries)) throw new Error("The file must contain a device list");
   const encoder = new TextEncoder();
   const seen = new Set(existing.map(device => device.id));
@@ -291,13 +534,6 @@ function collectTinyTuyaDevices(entries, existing, profiles = [], categories = n
       return;
     }
     const suggestion = suggestTinyTuyaDevice(entry);
-    const compatibleProfiles = categoryProfiles(suggestion.category, profiles, categories);
-    const suggestedProfiles = matchingTinyTuyaProfiles(entry, profiles, suggestion.category, categories);
-    if (suggestion.unsupported && !["cl", "mcs"].includes(suggestion.category) &&
-        !compatibleProfiles?.length) {
-      skip(`category ${suggestion.category} is not supported by this bridge`);
-      return;
-    }
     if (typeof entry.key !== "string" || entry.key.includes("\0") ||
         encoder.encode(entry.key).length !== 16) {
       skip("the local key must be 16 bytes");
@@ -307,7 +543,7 @@ function collectTinyTuyaDevices(entries, existing, profiles = [], categories = n
     if (Object.prototype.hasOwnProperty.call(entry, "janus")) {
       const metadata = entry.janus;
       if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) ||
-          metadata.schemaVersion !== 1 || typeof metadata.profile !== "string" ||
+          metadata.schemaVersion !== 1 ||
           !Object.prototype.hasOwnProperty.call(typeNames, metadata.type) ||
           !Array.isArray(metadata.dpIds) || metadata.dpIds.length < 1 || metadata.dpIds.length > 4 ||
           metadata.dpIds.some(dp => !Number.isInteger(dp) || dp < 1 || dp > 65535) ||
@@ -318,14 +554,13 @@ function collectTinyTuyaDevices(entries, existing, profiles = [], categories = n
         return;
       }
       if (metadata.profile) {
-        const profile = profiles.find(candidate => candidate.id === metadata.profile);
-        if (!profile || !Number.isInteger(metadata.profileFingerprint) ||
-            metadata.profileFingerprint !== profile.fingerprint ||
-            profile.type !== metadata.type || profile.dpIds.length !== metadata.dpIds.length ||
-            profile.dpIds.some((dp, slot) => dp !== metadata.dpIds[slot])) {
-          skip("saved DP profile is unavailable or has changed");
-          return;
-        }
+        skip("saved DP profiles are no longer supported");
+        return;
+      }
+      if (metadata.mappings !== undefined &&
+          !validSavedMappings(metadata.mappings, metadata.dpIds, metadata.type)) {
+        skip("invalid saved DP mappings");
+        return;
       }
       saved = metadata;
     }
@@ -348,11 +583,19 @@ function collectTinyTuyaDevices(entries, existing, profiles = [], categories = n
     }
     const name = saved ? entry.name : truncateImportName(label);
     seen.add(id);
+    const rulePreview = mappingRules ? previewMappingRules([entry], mappingRules)[0] : null;
+    const resolvedMappings = saved?.mappings || selectedRuleMappings(rulePreview);
+    if (!saved && !resolvedMappings.some(mapping => mapping.role === "onoff")) {
+      skip("no supported on/off mapping");
+      return;
+    }
     const item = {
       id, key: entry.key, name, shortened: saved ? false : name !== label,
-      ip, version, ...suggestion, suggestedProfiles,
-      ...(saved ? { type: saved.type, dpIds: saved.dpIds.slice(), savedProfile: saved.profile }
-        : { automaticProfile: compatibleProfiles?.length === 1 ? compatibleProfiles[0].id : "" })
+      ip, version, ...suggestion, rulePreview, resolvedMappings,
+      ...(saved ? { type: saved.type, dpIds: saved.dpIds.slice(), restored: true }
+        : { type: resolvedMappings.some(mapping => mapping.role === "level") ? "dimmable"
+          : suggestion.type === "outlet" ? "outlet" : "onoff",
+          dpIds: resolvedMappings.map(mapping => mapping.dp) })
     };
     candidates.set(id, item);
     items.push(item);
@@ -428,7 +671,7 @@ function statCard(title, value, detail, icon) {
   return `
     <article class="card stat-card">
       <div class="stat-card-header">
-        <span>${title}</span><span class="stat-icon">${icon}</span>
+        <span>${title}</span><span class="stat-icon material-symbols-outlined" aria-hidden="true">${icon}</span>
       </div>
       <div class="stat-value">${value}</div>
       ${detail ? `<div class="stat-detail">${detail}</div>` : ""}
@@ -454,12 +697,12 @@ function renderDashboard() {
   const commissioned = (status.fabricCount || 0) > 0;
   document.getElementById("dashboard-page").innerHTML = `
     <div class="stats-grid">
-      ${statCard("Tuya devices", devices.length, "", "◫")}
-      ${statCard("Connected", connected, `${devices.length - connected} disconnected`, "●")}
-      ${statCard("Matter endpoints", endpoints, "", "↯")}
-      ${statCard("Free PSRAM", `${freePsramMb} MB`, "External memory", "▥")}
-      ${statCard("Free firmware flash", flashFreeText(flash.appFreeBytes), escapeHtml(flash.appError || "Running app partition"), "▥")}
-      ${statCard("Available NVS", validNvs ? nvs.availableEntries : "Unavailable", validNvs ? `${nvs.usedEntries} used of ${nvs.totalEntries} entries` : escapeHtml(nvs.error || "NVS statistics unavailable"), "▥")}
+      ${statCard("Tuya devices", devices.length, "", "home_iot_device")}
+      ${statCard("Connected", connected, `${devices.length - connected} disconnected`, "wifi_tethering")}
+      ${statCard("Matter endpoints", endpoints, "", "matter")}
+      ${statCard("Free PSRAM", `${freePsramMb} MB`, "External memory", "memory_alt")}
+      ${statCard("Free firmware flash", flashFreeText(flash.appFreeBytes), escapeHtml(flash.appError || "Running app partition"), "storage")}
+      ${statCard("Available NVS", validNvs ? nvs.availableEntries : "Unavailable", validNvs ? `${nvs.usedEntries} used of ${nvs.totalEntries} entries` : escapeHtml(nvs.error || "NVS statistics unavailable"), "database")}
     </div>
     <div class="dashboard-grid">
       <article class="card">
@@ -493,7 +736,7 @@ function renderDashboard() {
 function deviceRow(device) {
   return `
     <div class="device-row">
-      <span class="device-avatar">${typeIcons[device.type] || "◫"}</span>
+      <span class="device-avatar">${deviceTypeIcon(device.type)}</span>
       <div class="device-name">
         <strong>${escapeHtml(device.name)}</strong>
         <small>${escapeHtml(device.ip)}${["onoff", "outlet"].includes(device.type) ? ` · ${powerStateText(device)}` : ""}</small>
@@ -580,15 +823,12 @@ async function exportDevices() {
   if (exportButton) exportButton.disabled = true;
   if (importButton) importButton.disabled = true;
   try {
-    const [response, profiles] = await Promise.all([
-      apiFetch("/api/devices/export", { method: "POST", cache: "no-store" }),
-      loadDeviceProfiles()
-    ]);
+    const response = await apiFetch("/api/devices/export", { method: "POST", cache: "no-store" });
     if (!response.ok) throw new Error("Unable to retrieve device export");
     const entries = await response.json();
-    const plan = collectTinyTuyaDevices(entries, [], profiles);
+    const plan = collectTinyTuyaDevices(entries, []);
     if (plan.skipped || plan.items.length !== entries.length ||
-        plan.items.some((item, index) => !Object.prototype.hasOwnProperty.call(item, "savedProfile") ||
+        plan.items.some((item, index) => !item.restored ||
           !item.ip || !item.version ||
           item.id !== entries[index].id || item.name !== entries[index].name ||
           item.ip !== entries[index].ip || item.version !== entries[index].version)) {
@@ -609,20 +849,31 @@ async function exportDevices() {
 }
 
 function deviceCard(device, index) {
+  const settings = [
+    deviceSettingControl(device, index, "relayStatus", "Power restoration", [
+      ["off", "Off"], ["on", "On"], ["memory", "Previous state"]
+    ]),
+    deviceSettingControl(device, index, "lightMode", "Indicator light", [
+      ["relay", "Follows relay"], ["pos", "Inverse relay"], ["none", "Always off"]
+    ])
+  ].join("");
   return `
     <article class="card device-card">
       <div class="device-card-header">
-        <span class="device-avatar">${typeIcons[device.type] || "◫"}</span>
+        <span class="device-avatar">${deviceTypeIcon(device.type)}</span>
         <span class="badge ${device.connected ? "" : "offline"}">
           <span class="status-dot"></span>${device.connected ? "Online" : "Offline"}
         </span>
       </div>
       <h3>${escapeHtml(device.name)}</h3>
       <div class="device-card-address">${escapeHtml(device.ip)} · ${escapeHtml(device.id)}</div>
-      ${profileNotice(device) ? `<p>${escapeHtml(profileNotice(device))}</p>` : ""}
       ${["onoff", "outlet"].includes(device.type) ? `
       <div class="device-power-state">State: <strong>${powerStateText(device)}</strong></div>
       ` : ""}
+      ${settings ? `<section class="device-settings" aria-label="Device settings">
+        <div class="device-settings-title">Device settings</div>
+        ${settings}
+      </section>` : ""}
       <div class="device-card-meta">
         <div class="meta-box"><small>Type</small><strong>${typeNames[device.matterType || device.type]}</strong></div>
         <div class="meta-box"><small>Version</small><strong>${device.version}</strong></div>
@@ -639,7 +890,70 @@ function deviceCard(device, index) {
     </article>`;
 }
 
+function deviceSettingControl(device, index, name, label, options) {
+  const setting = device[name];
+  if (!setting || !Number.isInteger(device.index) || typeof device.id !== "string") return "";
+  if (Array.isArray(setting.options) && setting.options.length === options.length) {
+    options = options.map(([, text], index) => [setting.options[index], text]);
+  }
+  const current = device.connected && device.sessionReady !== false
+    ? options.find(([value]) => value === setting.value) : null;
+  const pending = pendingDeviceSettings.get(JSON.stringify([device.index, device.id, name])) || "";
+  const inputId = `device-setting-${index}-${name}`;
+  return `<div class="device-setting">
+    <div class="device-setting-info">
+      <label for="${inputId}">${label}</label>
+      <small>Reported: <strong>${current ? escapeHtml(current[1]) : "Unknown"}</strong></small>
+    </div>
+    <div class="device-setting-controls">
+      <select id="${inputId}" data-setting="${name}" data-setting-device="${index}" data-bridge-index="${device.index}" data-device-id="${escapeHtml(device.id)}" ${setting.command && device.connected ? "" : "disabled"}>
+        <option value="">Select value</option>
+        ${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${pending === value ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}
+      </select>
+      <button type="button" class="secondary-button" data-apply-setting="${name}" data-setting-device="${index}" data-bridge-index="${device.index}" data-device-id="${escapeHtml(device.id)}" ${setting.command && device.connected ? "" : "disabled"}>Apply</button>
+    </div>
+  </div>`;
+}
+
 function bindDeviceActions() {
+  document.querySelectorAll("[data-setting]").forEach(select => {
+    select.addEventListener("change", () => {
+      const device = devices.find(item => item.index === Number(select.dataset.bridgeIndex) &&
+        item.id === select.dataset.deviceId);
+      if (device) pendingDeviceSettings.set(JSON.stringify([device.index, device.id, select.dataset.setting]), select.value);
+    });
+  });
+  document.querySelectorAll("[data-apply-setting]").forEach(button => {
+    button.addEventListener("click", async () => {
+      const index = Number(button.dataset.settingDevice);
+      const device = devices.find(item => item.index === Number(button.dataset.bridgeIndex) &&
+        item.id === button.dataset.deviceId);
+      const name = button.dataset.applySetting;
+      const select = document.querySelector(`[data-setting="${name}"][data-setting-device="${index}"]`);
+      if (!device || !Number.isInteger(device.index) || !select?.value) {
+        showToast("Select a device setting");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const response = await apiFetch(`/api/devices/${device.index}/settings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: device.id, setting: name, value: select.value })
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        pendingDeviceSettings.delete(JSON.stringify([device.index, device.id, name]));
+        showToast("Setting sent; waiting for the device report");
+        await loadRealData();
+        renderAll();
+      } catch (error) {
+        console.warn("Unable to send device setting", error);
+        showToast("Unable to send device setting");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
   document.querySelectorAll("[data-control-device]").forEach(button => {
     button.addEventListener("click", async () => {
       const index = Number(button.dataset.controlDevice);
@@ -719,18 +1033,19 @@ function renderEndpoints() {
   let endpoint = 1;
 
   devices.forEach((device, deviceIndex) => {
-    if (device.profile) {
-      const dpIds = Array.isArray(device.dpIds) ? device.dpIds.slice(0, device.dpCount) : [];
-      rows.push(`
-        <tr>
-          <td><strong>${endpoint}</strong></td>
-          <td>${escapeHtml(device.name)}</td>
-          <td>${dpIds.map(id => `DP ${escapeHtml(id)}`).join(", ")}</td>
-          <td>${typeNames[device.matterType || device.type]}${profileNotice(device) ? `<br><small>${escapeHtml(profileNotice(device))}</small>` : ""}</td>
-          <td><span class="badge ${device.connected ? "" : "offline"}">${device.connected ? "Active" : "No data"}</span></td>
-          <td>Device ${deviceIndex + 1}</td>
-        </tr>`);
-      endpoint++;
+    if (Array.isArray(device.mappings)) {
+      for (const mapping of device.mappings.filter(item => item.role === "onoff")) {
+        const related = device.mappings.filter(item => item.role === "level");
+        rows.push(`
+          <tr>
+            <td><strong>${endpoint++}</strong></td>
+            <td>${escapeHtml(device.name)}</td>
+            <td>${[mapping, ...related].map(item => `DP ${escapeHtml(item.dp)}`).join(", ")}</td>
+            <td>${typeNames[device.type]}</td>
+            <td><span class="badge ${device.connected ? "" : "offline"}">${device.connected ? "Active" : "No data"}</span></td>
+            <td>Device ${deviceIndex + 1}</td>
+          </tr>`);
+      }
       return;
     }
     for (let dp = 1; dp <= (device.dpCount || 0); dp++) {
@@ -1370,7 +1685,7 @@ async function uploadFirmware(event)
     status.textContent = "Select a nonempty .bin file within the maximum size.";
     return;
   }
-  if (!window.confirm("Upload firmware and restart the bridge? Do not remove power during the update.")) return;
+  if (!window.confirm("Upload firmware and restart the bridge? Some versions erase saved devices even after rollback. Back up devices first and do not remove power during the update.")) return;
   const overlay = document.getElementById("ota-overlay");
   document.getElementById("ota-overlay-title").textContent = "Updating firmware";
   try {
@@ -1521,7 +1836,7 @@ function renderFirmware() {
     <article class="card">
       <div class="card-header"><h2>Firmware update</h2></div>
       <div class="card-body">
-        <p>Upload a Janus Bridge firmware .bin file. The bridge will restart.</p>
+        <p>Upload a Janus Bridge firmware .bin file. The bridge will restart. Some versions erase saved devices even after rollback; export a backup first.</p>
         <form id="ota-form">
           <label>Firmware <input id="ota-file" type="file" accept=".bin,application/octet-stream" disabled required></label>
           <button id="ota-submit" class="primary-button" type="submit" disabled>Upload firmware</button>
@@ -1779,12 +2094,6 @@ function renderImportReview(session) {
         ID: ${escapeHtml(device.id)}
         ${device.shortened ? " · Name shortened" : ""}
       </div>
-      ${device.category && !device.type
-        ? `<small>Category ${escapeHtml(device.category)} has no suggested type; check compatibility.</small>`
-        : device.type === "onoff"
-          ? `<small>Only on/off control is suggested; confirm the type and DPs.</small>`
-          : ""}
-      ${device.unsupported ? "<small>Select a compatible DP profile for this category.</small>" : ""}
       <div class="form-grid">
         <label>IP address
           <input type="text" data-import-ip value="${escapeHtml(device.ip)}" required>
@@ -1796,71 +2105,32 @@ function renderImportReview(session) {
               `<option value="${version}"${device.version === version ? " selected" : ""}>${version}</option>`).join("")}
           </select>
         </label>
-        <label>DP profile
-          <select data-import-profile>
-            <option value="">Manual (one endpoint per DP)</option>
-            ${deviceProfiles.map(profile =>
-              `<option value="${escapeHtml(profile.id)}"${(device.savedProfile || device.automaticProfile) === profile.id ? " selected" : ""}>${escapeHtml(profile.name)}${device.suggestedProfiles?.includes(profile.id) ? " — possible match" : ""}</option>`).join("")}
-          </select>
-        </label>
         <label>Matter type
           <select data-import-type required>
-            <option value="">Select type</option>
-            ${Object.entries(typeNames).map(([value, name]) =>
-              `<option value="${value}"${device.type === value ? " selected" : ""}>${name}</option>`).join("")}
+            ${Object.entries(typeNames).map(([value, label]) =>
+              `<option value="${value}"${device.type === value ? " selected" : ""}>${label}</option>`).join("")}
           </select>
         </label>
-        <label>Tuya DP IDs (1 to 4)
-          <input type="text" data-import-dps value="${device.dpIds.join(",")}" required>
-        </label>
       </div>
-      <small data-import-profile-help>${device.suggestedProfiles?.length
-        ? "Possible matches use the JSON category and DP codes/types. Confirm ranges, directions and any extra DPs before selecting."
-        : "No profile match identified. You can select one manually after checking the device DPs."}</small>
-      ${device.tooManyDps ? `<small>There are more than 4 switch DPs; select up to 4 manually.</small>` : ""}
+      <section class="import-rule-suggestions" aria-label="DP mappings">
+        <strong>DP mappings</strong>
+        ${device.rulePreview && !device.rulePreview.error
+          ? renderMappingTable(device.rulePreview, device.resolvedMappings)
+          : `<p>Manual configuration: ${escapeHtml(device.type)}, DPs ${escapeHtml(device.dpIds.join(", "))}</p>`}
+        <small>Unmatched, ambiguous, or excess DPs are not configured. Confirm values before importing.</small>
+      </section>
     </article>`).join("");
   list.querySelectorAll(".import-item").forEach(row => {
     const selected = row.querySelector("[data-import-selected]");
-    const profileSelect = row.querySelector("[data-import-profile]");
-    const typeInput = row.querySelector("[data-import-type]");
-    const dpInput = row.querySelector("[data-import-dps]");
-    const device = session.items[Number(row.dataset.importIndex)];
-    let manualType = typeInput.value;
-    let manualDps = dpInput.value;
-    let previousProfile = "";
     const update = () => {
-      const profile = deviceProfiles.find(item => item.id === profileSelect.value);
-      if (profile) {
-        if (!previousProfile) {
-          manualType = typeInput.value;
-          manualDps = dpInput.value;
-        }
-        typeInput.value = profile.type;
-        dpInput.value = profile.dpIds.join(",");
-      } else if (previousProfile) {
-        typeInput.value = manualType;
-        dpInput.value = manualDps;
-      }
-      previousProfile = profile ? profile.id : "";
-      profileSelect.disabled = !selected.checked;
-      typeInput.disabled = !selected.checked || Boolean(profile);
-      dpInput.disabled = !selected.checked || Boolean(profile);
+      row.querySelectorAll("[data-import-mapping]").forEach(input => { input.disabled = !selected.checked; });
       const ipInput = row.querySelector("[data-import-ip]");
       const versionInput = row.querySelector("[data-import-version]");
+      const typeInput = row.querySelector("[data-import-type]");
       if (ipInput) ipInput.disabled = !selected.checked;
       if (versionInput) versionInput.disabled = !selected.checked;
-      const help = row.querySelector("[data-import-profile-help]");
-      if (profile) {
-        const notice = profileNotice(profile);
-        const automatic = device?.automaticProfile === profile.id
-          ? "Selected by category only; check DPs, extra DPs, ranges and directions. " : "";
-        help.textContent = `${automatic}Matter: ${typeNames[profile.matterType || profile.type]}; DPs: ${profile.dpIds.join(", ")}. Confirm compatibility.${notice ? ` ${notice}` : ""}`;
-      } else {
-        help.textContent = "Confirm the Matter type and DPs, or select a profile.";
-      }
+      if (typeInput) typeInput.disabled = !selected.checked;
     };
-    profileSelect.addEventListener("change", update);
-    if (device?.savedProfile || device?.automaticProfile) update();
     selected.addEventListener("change", () => {
       update();
       document.getElementById("import-submit").disabled =
@@ -1871,7 +2141,7 @@ function renderImportReview(session) {
   submit.disabled = session.items.length === 0;
   submit.hidden = session.items.length === 0;
   document.getElementById("import-status").textContent = session.items.length
-    ? `${session.items.length} to review; ${session.skipped} skipped. Confirm IP, version, profile or manual type, and DPs.`
+    ? `${session.items.length} to review; ${session.skipped} skipped. Confirm IP, version and DP mappings.`
     : `No devices to import; ${session.skipped} skipped.`;
   if (!session.items.length) {
     document.querySelector("#import-modal .modal-footer [data-close-import]").textContent = "Close";
@@ -1885,6 +2155,7 @@ function updateImportNetworkField(event) {
   if (!item) return;
   if (event.target.matches("[data-import-ip]")) item.ip = event.target.value.trim();
   if (event.target.matches("[data-import-version]")) item.version = event.target.value;
+  if (event.target.matches("[data-import-type]")) item.type = event.target.value;
 }
 
 async function startTinyTuyaImport(file) {
@@ -1934,27 +2205,17 @@ async function startTinyTuyaImport(file) {
     status.textContent = "Unable to reach the bridge. No devices were imported.";
     return;
   }
+  let mappingRules = null;
   try {
-    const profiles = await loadDeviceProfiles();
-    if (importSession !== session) return;
-    deviceProfiles = profiles;
+    mappingRules = await loadMappingRules();
   } catch (error) {
     if (importSession !== session) return;
-    console.warn("Unable to load DP profiles", error);
-    deviceProfiles = [];
-    session.messages.push("Unable to load DP profiles; only manual configuration is available.");
+    console.warn("Unable to load mapping rules", error);
+    status.textContent = "Unable to load mapping rules. No devices were imported.";
+    return;
   }
   if (importSession !== session) return;
-  let categories = null;
-  try {
-    categories = await loadCategoryProfiles();
-  } catch (error) {
-    if (importSession !== session) return;
-    console.warn("Unable to load category profiles", error);
-    session.messages.push("Unable to load category mappings; select profiles manually.");
-  }
-  if (importSession !== session) return;
-  const plan = collectTinyTuyaDevices(entries, devices, deviceProfiles, categories);
+  const plan = collectTinyTuyaDevices(entries, devices, mappingRules);
   plan.messages.unshift(...session.messages);
   session.items = plan.items;
   session.messages = plan.messages;
@@ -1974,29 +2235,33 @@ async function submitTinyTuyaImport(event) {
       showToast("Enter a valid IP address and select the Tuya version for each device");
       return;
     }
-    const profileId = row.querySelector("[data-import-profile]").value;
-    const profile = deviceProfiles.find(candidate => candidate.id === profileId);
-    if (profileId && !profile) {
-      showToast("The selected DP profile is unavailable");
+    const mappings = Array.from(row.querySelectorAll("[data-import-mapping]"))
+      .filter(input => input.checked)
+      .map(input => item.resolvedMappings[Number(input.dataset.importMapping)]);
+    if (item.resolvedMappings.length && (!mappings.some(mapping => mapping?.role === "onoff") ||
+        mappings.some(mapping => !mapping) || mappings.length > 4 ||
+        (mappings.some(mapping => mapping.role === "level") &&
+         mappings.filter(mapping => mapping.role === "onoff").length !== 1))) {
+      showToast("Select a switch for the mappings; brightness requires exactly one switch");
       return;
     }
-    if (item?.unsupported && !profile) {
-      showToast("Select a compatible DP profile for this category");
+    const typeInput = row.querySelector("[data-import-type]");
+    const selectedType = typeInput?.value || item.type;
+    const dpIds = item.resolvedMappings.length ? mappings.map(mapping => mapping.dp) : item.dpIds;
+    let type = mappings.length
+      ? mappings.some(mapping => mapping.role === "level")
+        ? "dimmable"
+        : selectedType
+      : selectedType;
+    if (mappings.length && !["onoff", "outlet", "dimmable"].includes(type)) {
+      showToast("Mapped DPs support Light, Outlet, or Dimmable light");
       return;
     }
-    const type = row.querySelector("[data-import-type]").value;
-    const dpInput = row.querySelector("[data-import-dps]");
-    const dpIds = profile ? profile.dpIds : parseImportDps(dpInput.value);
-    if (!item || (!profile && !Object.prototype.hasOwnProperty.call(typeNames, type))) {
-      showToast("Select the Matter type for each device");
+    if (mappings.length && mappings.some(mapping => mapping.role === "level") && type !== "dimmable") {
+      showToast("Brightness mapping requires Dimmable light");
       return;
     }
-    if (!dpIds) {
-      showToast("Use 1 to 4 distinct DP IDs between 1 and 65535");
-      dpInput.focus();
-      return;
-    }
-    selected.push({ item, type: profile ? profile.type : type, dpIds, profile: profileId });
+    selected.push({ item, type, dpIds, mappings });
   }
   if (!selected.length) {
     showToast("Select at least one device");
@@ -2011,13 +2276,14 @@ async function submitTinyTuyaImport(event) {
   let skipped = session.skipped + session.items.length - selected.length;
   let failed = 0;
   for (let i = 0; i < selected.length; i++) {
-    const { item, type, dpIds, profile } = selected[i];
+    const { item, type, dpIds, mappings } = selected[i];
     status.textContent = `Importing ${i + 1} of ${selected.length}...`;
     let result;
     try {
       result = await postDevice({
         index: null, ip: item.ip, id: item.id, key: item.key, name: item.name,
-        version: item.version, type, profile, dpCount: dpIds.length, dpIds
+        version: item.version, type, dpCount: dpIds.length, dpIds,
+        ...(mappings.length ? { mappings } : {})
       });
     } catch (_) {
       failed++;
@@ -2060,67 +2326,15 @@ async function submitTinyTuyaImport(event) {
   if (loaded) renderAll();
 }
 
-async function loadDeviceProfiles() {
-  const response = await apiFetch("/api/profiles", { cache: "no-store" });
-  if (!response.ok) throw new Error("Unable to retrieve DP profiles");
-  const data = await response.json();
-  if (!Array.isArray(data.profiles) || data.profiles.some(profile =>
-    !profile || typeof profile.id !== "string" || typeof profile.name !== "string" ||
-    (profile.fingerprint !== undefined && (!Number.isInteger(profile.fingerprint) ||
-      profile.fingerprint < 0 || profile.fingerprint > 0xffffffff)) ||
-    !Object.prototype.hasOwnProperty.call(typeNames, profile.type) ||
-    !Array.isArray(profile.dpIds) || profile.dpIds.length < 1 || profile.dpIds.length > 4 ||
-    profile.dpIds.some(id => !Number.isInteger(id) || id < 1 || id > 65535) ||
-    (profile.mappings !== undefined && (!Array.isArray(profile.mappings) ||
-      profile.mappings.length !== profile.dpIds.length || profile.mappings.some((mapping, index) =>
-        !mapping || !["onoff", "level", "position", "contact", "motion"].includes(mapping.role) ||
-        mapping.dp !== profile.dpIds[index] || typeof mapping.report !== "boolean" ||
-        typeof mapping.command !== "boolean")))
-  )) throw new Error("Invalid DP profiles");
-  return data.profiles;
-}
-
-async function loadCategoryProfiles() {
-  const response = await apiFetch("/api/categories", { cache: "no-store" });
-  if (!response.ok) throw new Error("Unable to retrieve category profiles");
-  const categories = await response.json();
-  if (!Array.isArray(categories) || categories.some(category =>
-    !category || typeof category.categoryCode !== "string" ||
-    !/^[a-z0-9_]+$/.test(category.categoryCode) || !Array.isArray(category.janusProfiles) ||
-    category.janusProfiles.some(id => typeof id !== "string" || !id) ||
-    new Set(category.janusProfiles).size !== category.janusProfiles.length
-  ) || new Set(categories.map(category => category.categoryCode)).size !== categories.length) {
-    throw new Error("Invalid category profiles");
-  }
-  return categories;
-}
-
 async function openDeviceModal(index = null) {
   const device = index === null ? null : devices[index];
   if (index !== null && (!device || !Number.isInteger(device.index))) {
     showToast("Device not found");
     return;
   }
-  try {
-    deviceProfiles = await loadDeviceProfiles();
-  } catch (error) {
-    console.warn("Unable to load DP profiles", error);
-    showToast("Unable to load DP profiles; manual configuration remains available");
-    if (device?.profile) return;
-    deviceProfiles = [];
-  }
   const modal = document.getElementById("device-modal");
   const form = document.getElementById("device-form");
   form.reset();
-  const profileSelect = document.getElementById("device-profile");
-  profileSelect.innerHTML = `<option value="">Manual (one endpoint per DP)</option>` +
-    deviceProfiles.map(profile => `<option value="${escapeHtml(profile.id)}">${escapeHtml(profile.name)}</option>`).join("");
-  profileSelect.value = device?.profile || "";
-  profileSelect.disabled = device !== null;
-  if (device?.profile && !deviceProfiles.some(profile => profile.id === device.profile)) {
-    showToast("The saved DP profile is unavailable");
-    return;
-  }
   if (document.getElementById("device-dp-count")) {
     document.getElementById("device-dp-count").value = "1";
   }
@@ -2146,27 +2360,14 @@ async function openDeviceModal(index = null) {
         : "";
   }
 
-  updateDeviceProfile();
+  for (const id of ["device-dp-count", "device-dp-ids"]) {
+    document.getElementById(id).disabled = Boolean(device?.mappings);
+  }
+  renderDeviceMappingEditor(device);
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
   document.body.classList.add("modal-open");
   return true;
-}
-
-function updateDeviceProfile() {
-  const profileId = document.getElementById("device-profile").value;
-  const profile = deviceProfiles.find(item => item.id === profileId);
-  const notice = profile ? profileNotice(profile) : "";
-  document.getElementById("device-profile-help").textContent =
-    notice || "Profiles define their Matter type and DP mapping. An existing device's profile cannot be changed.";
-  for (const id of ["device-type", "device-dp-count", "device-dp-ids"]) {
-    document.getElementById(id).disabled = Boolean(profile);
-  }
-  if (profile) {
-    document.getElementById("device-type").value = profile.type;
-    document.getElementById("device-dp-count").value = String(profile.dpIds.length);
-    document.getElementById("device-dp-ids").value = profile.dpIds.join(",");
-  }
 }
 
 function closeDeviceModal() {
@@ -2211,8 +2412,13 @@ document.querySelectorAll(".nav-item").forEach(button => {
     button.classList.add("active");
     document.querySelectorAll(".page").forEach(page => page.classList.remove("active"));
     document.getElementById(`${button.dataset.page}-page`).classList.add("active");
+    const navLabels = {
+      dashboard: "Overview", devices: "Devices", endpoints: "Endpoints",
+      network: "Network", matter: "Matter", diagnostics: "Diagnostics",
+      settings: "Settings", firmware: "System"
+    };
     document.getElementById("page-title").textContent =
-      button.textContent.trim().replace(/^\W+/, "");
+      navLabels[button.dataset.page] || button.dataset.page;
     document.querySelector(".sidebar").classList.remove("open");
     if (button.dataset.page === "diagnostics") refreshVisibleDiagnostics();
   });
@@ -2233,19 +2439,77 @@ document.getElementById("import-file").addEventListener("change", event => {
 document.getElementById("import-items").addEventListener("input", updateImportNetworkField);
 document.getElementById("import-items").addEventListener("change", updateImportNetworkField);
 document.getElementById("import-form").addEventListener("submit", submitTinyTuyaImport);
-document.getElementById("device-profile").addEventListener("change", updateDeviceProfile);
 document.getElementById("ota-overlay").addEventListener("cancel", event => event.preventDefault());
+
+function collectEditableDeviceMappings() {
+  const editor = document.getElementById("device-mapping-editor");
+  if (!editor || editor.hidden || typeof editor.querySelectorAll !== "function") return null;
+  const mappings = [];
+  const dpIds = [];
+  for (const row of editor.querySelectorAll("[data-edit-mapping]")) {
+    if (!row.querySelector("[data-edit-mapping-enabled]").checked) continue;
+    const dp = Number(row.querySelector("[data-edit-mapping-dp]").value);
+    const role = row.querySelector("[data-edit-mapping-role]").value;
+    let values;
+    try {
+      values = JSON.parse(row.querySelector("[data-edit-mapping-values]").value);
+    } catch (_) {
+      showToast("Enter valid JSON values for every enabled mapping");
+      return false;
+    }
+    if (!Number.isInteger(dp) || dp < 1 || dp > 65535 || dpIds.includes(dp) ||
+        !values || typeof values !== "object" || Array.isArray(values)) {
+      showToast("Use distinct DP IDs between 1 and 65535");
+      return false;
+    }
+    dpIds.push(dp);
+    mappings.push({ dp, role, values });
+  }
+  if (!mappings.length) {
+    showToast("Enable at least one DP mapping");
+    return false;
+  }
+  if (!mappings.some(mapping => mapping.role === "onoff")) {
+    showToast("Enable one on/off mapping");
+    return false;
+  }
+  try {
+    compileMappingRules({ schemaVersion: 1, rules: mappings.map((mapping, index) => ({
+      id: `edit_${index}`, match: {}, role: mapping.role,
+      target: ["onoff", "level"].includes(mapping.role) ? "matter" : "web",
+      values: mapping.values
+    })) });
+  } catch (_) {
+    showToast("Invalid mapping values");
+    return false;
+  }
+  const switches = mappings.filter(mapping => mapping.role === "onoff").length;
+  const levels = mappings.filter(mapping => mapping.role === "level").length;
+  if (levels && switches !== 1) {
+    showToast("Brightness requires exactly one on/off mapping");
+    return false;
+  }
+  return { mappings, dpIds };
+}
 
 document.getElementById("device-form").addEventListener("submit", async event => {
   event.preventDefault();
 
   const indexValue = document.getElementById("device-index").value;
-  const dpCount = Math.max(
+  let dpCount = Math.max(
     1,
     Math.min(4, Number(document.getElementById("device-dp-count").value) || 1)
   );
   const dpText = (document.getElementById("device-dp-ids").value || "").trim();
-  const dpIds = dpText ? parseImportDps(dpText) : [];
+  let dpIds = dpText ? parseImportDps(dpText) : [];
+  let mappings = [];
+  const editedMappings = collectEditableDeviceMappings();
+  if (editedMappings === false) return;
+  if (editedMappings) {
+    mappings = editedMappings.mappings;
+    dpIds = editedMappings.dpIds;
+    dpCount = dpIds.length;
+  }
   if (!dpIds || dpIds.length > dpCount) {
     showToast("Use distinct DP IDs between 1 and 65535, up to the DP count");
     return;
@@ -2260,13 +2524,19 @@ document.getElementById("device-form").addEventListener("submit", async event =>
     name: document.getElementById("device-name").value.trim(),
     ip: document.getElementById("device-ip").value.trim(),
     id: document.getElementById("device-id").value.trim(),
-    key: document.getElementById("device-key").value,
+    key: document.getElementById("device-key").value.trim(),
     version: document.getElementById("device-version").value,
     type: document.getElementById("device-type").value,
-    profile: document.getElementById("device-profile").value,
     dpCount,
     dpIds
   };
+  if (mappings.length) {
+    const selectedType = document.getElementById("device-type").value;
+    device.type = mappings.some(mapping => mapping.role === "level")
+      ? "dimmable"
+      : ["onoff", "outlet"].includes(selectedType) ? selectedType : "onoff";
+    device.mappings = mappings;
+  }
   if (device.index !== null && (!Number.isInteger(device.index) || device.index < 0)) {
     showToast("Device not found");
     return;
@@ -2281,6 +2551,14 @@ document.getElementById("device-form").addEventListener("submit", async event =>
   }
   if (!importVersion(device.version)) {
     showToast("Select the Tuya version");
+    return;
+  }
+  if (device.key && (device.key.length !== 16 || device.key.includes("\0"))) {
+    showToast("The local key must be 16 bytes");
+    return;
+  }
+  if (device.index === null && !device.key) {
+    showToast("Enter the 16-byte local key");
     return;
   }
 

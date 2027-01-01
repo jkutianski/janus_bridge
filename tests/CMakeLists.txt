@@ -67,7 +67,7 @@ target_compile_features(boot_button_test PRIVATE cxx_std_17)
 target_include_directories(boot_button_test PRIVATE ../main)
 add_test(NAME boot_button_test COMMAND boot_button_test)
 
-add_executable(web_auth_test web_auth_test.cpp ../main/web_auth.cpp
+add_executable(web_auth_test web_auth_test.cpp ../main/web_auth.cpp ../main/web_assets.cpp
     ../managed_components/espressif__cjson/cJSON/cJSON.c)
 target_compile_features(web_auth_test PRIVATE cxx_std_17)
 target_include_directories(web_auth_test PRIVATE web_auth_stubs ../main
@@ -86,14 +86,9 @@ target_compile_features(recent_error_test PRIVATE cxx_std_17)
 target_include_directories(recent_error_test PRIVATE ../main)
 add_test(NAME recent_error_test COMMAND recent_error_test)
 
-add_executable(dp_profiles_test dp_profiles_test.cpp ../main/dp_profiles.cpp
+add_executable(device_mappings_test device_mappings_test.cpp ../main/device_mappings.cpp
     ../managed_components/espressif__cjson/cJSON/cJSON.c)
-target_compile_features(dp_profiles_test PRIVATE cxx_std_17)
-target_include_directories(dp_profiles_test PRIVATE ../main
+target_compile_features(device_mappings_test PRIVATE cxx_std_17)
+target_include_directories(device_mappings_test PRIVATE ../main
     ../managed_components/espressif__cjson/cJSON)
-add_test(NAME dp_profiles_test COMMAND dp_profiles_test "${CMAKE_CURRENT_SOURCE_DIR}/../profiles/profiles.json")
-
-add_executable(dp_mapping_test dp_mapping_test.cpp)
-target_compile_features(dp_mapping_test PRIVATE cxx_std_17)
-target_include_directories(dp_mapping_test PRIVATE ../main)
-add_test(NAME dp_mapping_test COMMAND dp_mapping_test)
+add_test(NAME device_mappings_test COMMAND device_mappings_test)

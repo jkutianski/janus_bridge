@@ -25,11 +25,15 @@ class GenerateCategoriesTest(unittest.TestCase):
         self.profiles.write_text(json.dumps({"profiles": [{"id": "outlet_dp1"}]}), encoding="utf-8")
 
     def test_generates_actual_catalog_as_valid_json(self):
+        source = json.loads((ROOT / "profiles" / "categories.json").read_text(encoding="utf-8"))
+        profile_ids = sorted({profile for category in source
+                              for profile in category.get("janusProfiles", [])})
+        self.profiles.write_text(json.dumps({"profiles": [{"id": profile} for profile in profile_ids]}),
+                                 encoding="utf-8")
         generator.generate(ROOT / "profiles" / "categories.json",
-                           ROOT / "profiles" / "profiles.json", self.output)
+                           self.profiles, self.output)
         declaration = self.output.read_text(encoding="utf-8").split(" = ", 1)[1].strip()
         generated = json.loads(ast.literal_eval(declaration.removesuffix(";")))
-        source = json.loads((ROOT / "profiles" / "categories.json").read_text(encoding="utf-8"))
         expected = [{"categoryCode": item["categoryCode"],
                      "janusProfiles": item.get("janusProfiles", [])} for item in source]
         self.assertEqual(generated, expected)

@@ -6,7 +6,7 @@
 
 namespace bridge::profiles {
 
-enum class Role { onoff, level, position, contact, motion };
+enum class Role { onoff, level, position, contact, motion, relay_status, light_mode };
 enum class SupportLevel { full, partial, experimental };
 
 struct Mapping {
@@ -36,5 +36,6 @@ const Mapping *find_role(const Profile& profile, Role role);
 const Mapping *find_command_role(const Profile& profile, Role role);
 const Mapping *find_dp(const Profile& profile, uint16_t dp);
 const char *support_name(SupportLevel support);
+bool valid_enum_value(Role role, const char *value);
 
 } // namespace bridge::profiles

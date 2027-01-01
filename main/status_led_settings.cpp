@@ -1,5 +1,6 @@
 #include "status_led.h"
 
+#include <atomic>
 #include <mutex>
 #include <esp_log.h>
 #include <nvs.h>
@@ -16,6 +17,7 @@ constexpr size_t kSize = 1 + state_count * 5;
 std::mutex settings_mutex;
 Settings current{};
 bool loaded = false;
+std::atomic<uint32_t> settings_revision{0};
 
 static_assert(static_cast<unsigned>(Effect::off) == 0 &&
               static_cast<unsigned>(Effect::solid) == 1 &&
@@ -151,6 +153,7 @@ esp_err_t initialize_settings()
     }
     current = settings;
     loaded = true;
+    settings_revision.fetch_add(1);
     return ESP_OK;
 }
 
@@ -160,6 +163,11 @@ esp_err_t get_settings(Settings &settings)
     if (!loaded) return ESP_ERR_INVALID_STATE;
     settings = current;
     return ESP_OK;
+}
+
+uint32_t get_settings_revision()
+{
+    return settings_revision.load();
 }
 
 esp_err_t set_settings(const Settings &settings)
@@ -178,6 +186,7 @@ esp_err_t set_settings(const Settings &settings)
     }
     current = settings;
     loaded = true;
+    settings_revision.fetch_add(1);
     return ESP_OK;
 }
 } // namespace bridge::led
