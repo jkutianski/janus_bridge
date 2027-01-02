@@ -58,6 +58,7 @@ h3 { font-size: 20px; margin: 12px 0; }
 .serial-output-panel { margin: 18px 0; border: 1px solid var(--line); border-radius: 10px; background: #0d1113; overflow: hidden; }
 .serial-output-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .serial-output-clear { border: 0; background: transparent; color: var(--accent-text); cursor: pointer; font-size: 12px; }
+.serial-output-status { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--accent-text); font-size: 12px; }
 .serial-output-panel pre { min-height: 120px; max-height: 280px; overflow: auto; margin: 0; padding: 12px; color: #d8e3df; font: 12px/1.55 "SFMono-Regular", Consolas, "Liberation Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .install-panel a { font-size: 14px; color: var(--accent-text); }
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding-left: 22px; margin-bottom: 35px; }

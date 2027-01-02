@@ -10,7 +10,21 @@ const supported = window.isSecureContext && "serial" in navigator;
 const serialPanel = document.querySelector("#serial-output-panel");
 const serialOutput = document.querySelector("#serial-output");
 const serialClear = document.querySelector("#serial-output-clear");
+const serialStatus = document.querySelector("#serial-output-status");
 const serialSeen = new Set();
+let serialStatusKind = "waiting";
+
+function renderSerialStatus() {
+  if (!serialStatus) return;
+  const text = messages[language];
+  serialStatus.textContent = {
+    waiting: text.serialWaiting,
+    selected: text.serialSelected,
+    progress: text.serialProgress,
+    finished: text.serialFinished,
+    error: text.serialError,
+  }[serialStatusKind] || text.serialWaiting;
+}
 
 function appendSerialOutput(line) {
   const text = String(line || "").replace(/\r/g, "").trim();
@@ -36,7 +50,8 @@ function collectShadowText(root) {
 function observeInstallerOutput() {
   if (!serialPanel || !serialOutput) return;
   serialPanel.hidden = false;
-  appendSerialOutput(messages[language].serialWaiting);
+  serialStatusKind = "waiting";
+  renderSerialStatus();
   const observed = new WeakSet();
 
   const observeRoot = root => {
@@ -62,7 +77,8 @@ function observeInstallerOutput() {
 
   const dialogObserver = new MutationObserver(() => {
     document.querySelectorAll("ewt-install-dialog").forEach(dialog => {
-      appendSerialOutput(messages[language].serialSelected);
+      serialStatusKind = "selected";
+      renderSerialStatus();
       observeRoot(dialog.shadowRoot);
     });
   });
@@ -94,6 +110,7 @@ function render() {
   releaseStatus.textContent = manifest ? "" : firmwareError ? text.firmwareError : text.loading;
   document.querySelector("#browser-status").textContent = supported ? "" : text.unsupported;
   document.querySelector("#tool-status").textContent = toolError ? text.toolError : "";
+  renderSerialStatus();
   const button = control.querySelector("button");
   if (button) button.textContent = text.installAction;
 }
@@ -108,7 +125,17 @@ function updateInstallControl() {
   installer.logConsole = true;
   installer.addEventListener("state-changed", event => {
     const state = event.detail;
-    if (state?.message) appendSerialOutput(state.message);
+    if (state?.state === "erasing" || state?.state === "preparing" ||
+        state?.state === "initializing" || state?.state === "writing") {
+      serialStatusKind = "progress";
+      renderSerialStatus();
+    } else if (state?.state === "finished") {
+      serialStatusKind = "finished";
+      renderSerialStatus();
+    } else if (state?.state === "error") {
+      serialStatusKind = "error";
+      renderSerialStatus();
+    }
   });
   const button = document.createElement("button");
   button.type = "button";
@@ -124,6 +151,8 @@ function updateInstallControl() {
 serialClear?.addEventListener("click", () => {
   serialSeen.clear();
   serialOutput.textContent = "";
+  serialStatusKind = "waiting";
+  renderSerialStatus();
 });
 
 document.querySelector("#language").addEventListener("click", () => {

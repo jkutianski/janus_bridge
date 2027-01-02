@@ -86,6 +86,8 @@ test("browser installer exposes serial output and clear control", () => {
   assert.match(app, /state-changed/);
   assert.match(app, /ewt-install-dialog/);
   assert.match(app, /showLog\s*=|logConsole\s*=/);
+  assert.match(app, /serialStatusKind/);
+  assert.match(app, /serialWaiting|serialFinished|serialError/);
 });
 
 test("browser language selects Spanish only for Spanish locales", () => {
