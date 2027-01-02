@@ -72,6 +72,13 @@
         </div>
         <label class="consent"><input id="erase-consent" type="checkbox" disabled><span data-i18n="consent">Entiendo que se borrará el dispositivo por completo y he respaldado mis datos.</span></label>
         <div id="install-control"></div>
+        <section id="serial-output-panel" class="serial-output-panel" hidden>
+          <div class="serial-output-header">
+            <strong data-i18n="serialOutputTitle">Serial / installer output</strong>
+            <button id="serial-output-clear" type="button" class="serial-output-clear" data-i18n="serialOutputClear">Clear</button>
+          </div>
+          <pre id="serial-output" role="log" aria-live="polite"></pre>
+        </section>
         <p id="browser-status" class="muted" role="status"></p>
         <p id="tool-status" class="muted" role="status"></p>
         <a id="release-link" href="https://github.com/jkutianski/janus_bridge/releases/latest" data-i18n="downloads">Descargas y notas de la versión ↗</a>

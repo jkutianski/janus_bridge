@@ -77,6 +77,17 @@ test("both languages cover every visible translation", () => {
   }
 });
 
+test("browser installer exposes serial output and clear control", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  assert.match(html, /id="serial-output-panel"/);
+  assert.match(html, /id="serial-output"/);
+  assert.match(html, /id="serial-output-clear"/);
+  const app = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  assert.match(app, /state-changed/);
+  assert.match(app, /ewt-install-dialog/);
+  assert.match(app, /showLog\s*=|logConsole\s*=/);
+});
+
 test("browser language selects Spanish only for Spanish locales", () => {
   for (const locale of ["es", "es-AR", "ES-es"]) assert.equal(languageForBrowser(locale), "es");
   for (const locale of ["en-US", "fr", "est", "", undefined]) assert.equal(languageForBrowser(locale), "en");

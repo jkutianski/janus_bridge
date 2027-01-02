@@ -7,6 +7,70 @@ let toolError = false;
 const consent = document.querySelector("#erase-consent");
 const control = document.querySelector("#install-control");
 const supported = window.isSecureContext && "serial" in navigator;
+const serialPanel = document.querySelector("#serial-output-panel");
+const serialOutput = document.querySelector("#serial-output");
+const serialClear = document.querySelector("#serial-output-clear");
+const serialSeen = new Set();
+
+function appendSerialOutput(line) {
+  const text = String(line || "").replace(/\r/g, "").trim();
+  if (!text || text.length > 500 || serialSeen.has(text)) return;
+  serialSeen.add(text);
+  if (serialSeen.size > 300) {
+    const oldest = serialSeen.values().next().value;
+    serialSeen.delete(oldest);
+  }
+  serialOutput.textContent += `${serialOutput.textContent ? "\n" : ""}${text}`;
+  serialOutput.scrollTop = serialOutput.scrollHeight;
+}
+
+function collectShadowText(root) {
+  if (!root) return "";
+  let text = root.textContent || "";
+  root.querySelectorAll("*").forEach(element => {
+    if (element.shadowRoot) text += `\n${collectShadowText(element.shadowRoot)}`;
+  });
+  return text;
+}
+
+function observeInstallerOutput() {
+  if (!serialPanel || !serialOutput) return;
+  serialPanel.hidden = false;
+  appendSerialOutput(messages[language].serialWaiting);
+  const observed = new WeakSet();
+
+  const observeRoot = root => {
+    if (!root || observed.has(root)) return;
+    observed.add(root);
+    const update = () => {
+      const text = collectShadowText(root);
+      text.split(/\n+/).forEach(line => {
+        const normalized = line.trim();
+        if (/^(Initializing|Preparing|Erasing|Writing|Installation|Terminal|Connected|Chip|Connecting|Reset|Wrap ping|All done|Finished|Error|Failed|Device erased)/i.test(normalized) ||
+            /(?:%|baud|bytes|erase|flash|serial)/i.test(normalized)) {
+          appendSerialOutput(normalized);
+        }
+      });
+    };
+    new MutationObserver(update).observe(root, {
+      childList: true,
+      characterData: true,
+      subtree: true
+    });
+    update();
+  };
+
+  const dialogObserver = new MutationObserver(() => {
+    document.querySelectorAll("ewt-install-dialog").forEach(dialog => {
+      appendSerialOutput(messages[language].serialSelected);
+      observeRoot(dialog.shadowRoot);
+    });
+  });
+  dialogObserver.observe(document.body, { childList: true, subtree: true });
+  document.querySelectorAll("ewt-install-dialog").forEach(dialog => {
+    observeRoot(dialog.shadowRoot);
+  });
+}
 
 function render() {
   const text = messages[language];
@@ -39,6 +103,13 @@ function updateInstallControl() {
   if (!manifest || !supported || !consent.checked) return;
   const installer = document.createElement("esp-web-install-button");
   installer.setAttribute("manifest", "firmware/manifest.json");
+  installer.hideProgress = false;
+  installer.showLog = true;
+  installer.logConsole = true;
+  installer.addEventListener("state-changed", event => {
+    const state = event.detail;
+    if (state?.message) appendSerialOutput(state.message);
+  });
   const button = document.createElement("button");
   button.type = "button";
   button.slot = "activate";
@@ -47,7 +118,13 @@ function updateInstallControl() {
   button.disabled = !customElements.get("esp-web-install-button");
   installer.append(button);
   control.append(installer);
+  observeInstallerOutput();
 }
+
+serialClear?.addEventListener("click", () => {
+  serialSeen.clear();
+  serialOutput.textContent = "";
+});
 
 document.querySelector("#language").addEventListener("click", () => {
   language = language === "es" ? "en" : "es";

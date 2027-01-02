@@ -34,6 +34,10 @@ export const messages = {
     firmwareError: "Firmware no disponible. Usa las descargas de GitHub o vuelve a intentarlo más tarde.",
     unsupported: "La instalación USB requiere Web Serial y HTTPS o localhost. Abre esta página en Chrome o Edge de escritorio.",
     toolError: "No se pudo cargar ESP Web Tools. Comprueba tu conexión o usa el ZIP de la versión.",
+    serialOutputTitle: "Salida serie / instalador", serialOutputClear: "Limpiar",
+    serialWaiting: "Esperando el puerto serie...", serialSelected: "Puerto serie seleccionado.",
+    serialProgress: "Borrado o escritura en progreso...", serialFinished: "La operación terminó.",
+    serialError: "La operación terminó con un error.",
   },
   en: {
     navFeatures: "Project", navInstall: "Install", navStart: "Getting started",
@@ -66,5 +70,9 @@ export const messages = {
     firmwareError: "Firmware unavailable. Use the GitHub downloads or try again later.",
     unsupported: "USB installation requires Web Serial and HTTPS (or localhost). Open this page in desktop Chrome or Edge.",
     toolError: "ESP Web Tools could not load. Check your connection or use the release ZIP.",
+    serialOutputTitle: "Serial / installer output", serialOutputClear: "Clear",
+    serialWaiting: "Waiting for serial port...", serialSelected: "Serial port selected.",
+    serialProgress: "Erase or write in progress...", serialFinished: "Operation finished.",
+    serialError: "Operation failed.",
   },
 };
